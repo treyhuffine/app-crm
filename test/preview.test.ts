@@ -24,7 +24,10 @@ describe('fictional preview', () => {
     expect(today.waitingOn[0].commitment.action).toBe('Send the project access details');
 
     const people = await call('list_people', { limit: 50 }, fixture());
-    expect(people.items.map((item: { name: string }) => item.name)).toEqual(['Alex Rivera', 'Elena Park', 'Jordan Bell', 'Maya Chen', 'Priya Shah', 'Sam Okafor']);
+    // The people last in touch come first, and those with no email or meeting last.
+    expect(people.items.map((item: { name: string }) => item.name)).toEqual(['Maya Chen', 'Priya Shah', 'Jordan Bell', 'Sam Okafor', 'Alex Rivera', 'Elena Park']);
+    const byName = await call('list_people', { limit: 50, sort: { key: 'name', direction: 'asc' } }, fixture());
+    expect(byName.items.map((item: { name: string }) => item.name)).toEqual(['Alex Rivera', 'Elena Park', 'Jordan Bell', 'Maya Chen', 'Priya Shah', 'Sam Okafor']);
     const maya = people.items.find((item: { name: string }) => item.name === 'Maya Chen');
     expect(maya.company.name).toBe('Northstar');
     expect(maya.affiliationStatus).toBe('observed');

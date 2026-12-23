@@ -4,7 +4,7 @@ import {
 } from './kit/index.js';
 import type { OpenData } from '../actions/common.js';
 import type { Coverage, Evidence, TaskLink } from '../schemas.js';
-import { coverageLines, dateLabel, initials, isOverdue, uuid } from './format.js';
+import { coverageLines, dateLabel, initials, isOverdue, monthYear, uuid } from './format.js';
 
 export type Section = 'today' | 'people' | 'follow-ups' | 'companies' | 'pipelines' | 'sources';
 export interface Route { section: Section; record: { kind: 'person' | 'company' | 'opportunity'; id: string } | null; query: Record<string, string> }
@@ -72,6 +72,52 @@ export function CoverageFooter({ coverage }: { coverage: Coverage | undefined })
   const [first, second] = coverageLines(coverage);
   if (!first) return null;
   return <p className="pe-coverage">{first}<br />{second}</p>;
+}
+
+/** How far the import has got, in a sentence or two. */
+export function importText(progress: NonNullable<OpenData['importing']>, people: number): string {
+  const { total, finished, mailLeft, mailBackTo, calendarLeft, calendarBackTo } = progress;
+  const mail = mailLeft ? (mailBackTo ? `Mail goes back to ${monthYear(mailBackTo)}.` : 'Reading your latest mail first.') : '';
+  const calendar = calendarLeft && (calendarBackTo || !mailLeft) ? (calendarBackTo ? `Calendar goes back to ${monthYear(calendarBackTo)}.` : 'Reading your calendar.') : '';
+  return [`${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'} so far.`, mail, calendar, total > 1 ? `${finished} of ${total} mailboxes and calendars are done.` : ''].filter(Boolean).join(' ');
+}
+
+/** While history is still coming in, every list says so, and that it'll keep growing. */
+export function ImportStrip() {
+  const ui = useCrm();
+  const progress = ui.data.importing;
+  if (!progress) return null;
+  return (
+    <div className="pe-importing" role="status">
+      <span className="pe-importing__dot" aria-hidden="true" />
+      <p><strong>Importing your history.</strong> {importText(progress, ui.data.setup.people)}</p>
+      <Button size="sm" variant="quiet" onClick={() => ui.go({ section: 'sources', record: null, query: {} })}>See progress</Button>
+    </div>
+  );
+}
+
+/** Look for new mail and calendar changes now, rather than at the next five-minute update. */
+export function CheckNow({ variant = 'quiet' }: { variant?: 'quiet' | 'secondary' }) {
+  const app = useRiApp();
+  const check = useSave<{ checked: number; accounts: number; busy: boolean; failed: number }>('check_now');
+  const announce = useAnnounce();
+  const run = async () => {
+    try {
+      const result = await check.run({});
+      announce(result.busy ? 'CRM is already checking. Anything new appears in a moment.'
+        : !result.accounts ? 'No account to check.'
+          : result.failed ? `Checked ${result.checked} of ${result.accounts}. The rest couldn't be read. Sources says why.`
+            : result.checked < result.accounts ? `Checked ${result.checked} of ${result.accounts}. The rest follow within five minutes.` : 'Checked just now.');
+      // Every open list loads again with it.
+      void app.refresh();
+    } catch { /* The error shows beside the button. */ }
+  };
+  return (
+    <span className="pe-check-now">
+      <Button size="sm" variant={variant} busy={check.pending} busyLabel="Checking" onClick={() => void run()}>{check.pending ? 'Checking' : 'Check now'}</Button>
+      {check.error && <span className="pe-small pe-muted" role="alert">{check.error}</span>}
+    </span>
+  );
 }
 
 export function Loading({ label }: { label: string }) {

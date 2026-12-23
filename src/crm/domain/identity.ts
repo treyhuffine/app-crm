@@ -1,4 +1,4 @@
-import { emailDomain, isNoReply, isRoleAddress, normalizeEmail } from '../../lib/sources.js';
+import { emailDomain, isNoReply, isRoleAddress, normalizeEmail, unquoteName } from '../../lib/sources.js';
 import { iso, newId, type Ctx } from './context.js';
 import { domainOf } from './text.js';
 
@@ -74,10 +74,16 @@ export function ensureKey(ctx: Ctx, kind: KeyKind, value: string): IdentityKey |
   return getKey(ctx, id)!;
 }
 
+/** The name a source showed beside an identifier: without wrapping quotes, and none when it only repeats the address. */
+export function observedName(name: string | null | undefined, value: string): string | null {
+  const clean = unquoteName((name ?? '').replace(/\s+/g, ' ')).slice(0, 200);
+  return clean && clean.toLowerCase() !== value.trim().toLowerCase() ? clean : null;
+}
+
 /** Record that a source observed this identifier, keeping the original value and the newest display name. */
 export function observe(ctx: Ctx, input: { keyId: string; sourceKey: string; value: string; name?: string | null; at: string; evidenceId?: string | null; confirmation?: 'confirmed' | 'observed' }) {
   const time = iso(ctx);
-  const name = input.name?.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+  const name = observedName(input.name, input.value);
   ctx.db.run(
     `INSERT INTO identity_observations (id, created_at, updated_at, key_id, source_key, value, observed_name, observed_at, last_seen_at, evidence_id, confirmation)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

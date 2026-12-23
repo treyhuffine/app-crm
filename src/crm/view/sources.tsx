@@ -4,8 +4,8 @@ import {
   type HistoryDays, type SourceAccount,
 } from './kit/index.js';
 import { localDate } from '../../lib/time.js';
-import { dayLabel, updatedLabel, zone } from './format.js';
-import { Failure, Loading, useSave, useCrm } from './shared.js';
+import { dayLabel, monthYear, updatedLabel, zone } from './format.js';
+import { CheckNow, Failure, Loading, importText, useSave, useCrm } from './shared.js';
 
 interface Sources {
   accounts: { account: string; source: string; kind: 'mail' | 'calendar'; label: string; granted: boolean; automatic: boolean; status: string; coverage: { from: string | null; to: string | null; partial: boolean }; historyDays: number; calendars: string[]; paused: boolean; older?: { on: boolean; started: boolean; complete: boolean; from: string | null }; lastSuccessAt: string | null; pending: number; failed: number; lastError: string | null; records: number; setAside?: { count: number; reason: string | null } }[];
@@ -18,8 +18,6 @@ interface Sources {
 }
 interface Review { id: string; revision: number; kind: 'person' | 'organization' | 'alias' | 'sender'; reason: string; summary: string; passage: string | null; evidenceIds: string[]; left: { id: string; name: string; detail: string | null }; right: { id: string; name: string; detail: string | null } | null; identifier: string | null }
 
-/** "Mar 2014", in the person's zone. */
-const monthYear = (instant: string) => new Date(instant).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: zone });
 /** What the account's older history has reached, in words. */
 function olderLabel(item: Sources['accounts'][number]) {
   const older = item.older;
@@ -30,6 +28,52 @@ function olderLabel(item: Sources['accounts'][number]) {
   if (!older.complete) return mail ? (older.from ? `Who and when, back to ${monthYear(older.from)} so far` : 'Reading who and when') : 'Reading every earlier meeting';
   if (!older.from) return mail ? 'Nothing older' : 'No earlier meetings';
   return mail ? `Who and when, back to ${monthYear(older.from)}` : `Every meeting back to ${monthYear(older.from)}`;
+}
+
+/** Where updates stand for every account, a way to look now, and one choice of how far back to read. */
+function Updates({ data, reload }: { data: Sources; reload(): void }) {
+  const ui = useCrm();
+  const configure = useSave<unknown>('configure_source');
+  const announce = useAnnounce();
+  const [saving, setSaving] = useState(false);
+  const progress = ui.data.importing;
+  const mail = data.accounts.filter((item) => item.kind === 'mail' && item.granted);
+  const latest = data.accounts.map((item) => item.lastSuccessAt).filter((at): at is string => !!at).sort().at(-1) ?? null;
+  const ranges = [...new Set(mail.map((item) => item.historyDays))];
+  const older = mail.some((item) => item.older?.on);
+  const unread = data.accounts.filter((item) => item.status === 'reconnect' || item.status === 'error').length;
+  if (!data.accounts.some((item) => item.granted)) return null;
+  const readBack = async (value: string) => {
+    const historyDays = Number(value);
+    setSaving(true);
+    try {
+      for (const item of mail) if (item.historyDays !== historyDays) { await configure.run({ sourceAccount: item.account, kind: 'mail', historyDays }); configure.reset(); }
+      announce(`Reading full messages from the last ${historyDays} days`);
+    } catch { /* The error shows below. */ } finally { setSaving(false); reload(); }
+  };
+  return (
+    <section className="pe-updates" aria-labelledby="pe-updates-heading">
+      <div className="pe-source-row">
+        <div className="pe-updates__facts">
+          <h2 id="pe-updates-heading" className="ri-h2">{progress ? 'Importing your history' : unread ? 'Partly up to date' : 'Up to date'}</h2>
+          <p>{progress ? `${importText(progress, ui.data.setup.people)} It carries on by itself.` : `${updatedLabel(latest)}.`}{unread > 0 && ` ${unread === 1 ? "One account can't" : `${unread} accounts can't`} be read. The reason is with the account below.`}</p>
+          <p className="pe-muted">CRM looks for new mail and calendar changes every five minutes.</p>
+        </div>
+        <CheckNow variant="secondary" />
+      </div>
+      {mail.length > 0 && (
+        <div className="pe-source-row">
+          <div className="pe-updates__facts">
+            <h3 className="ri-h3">How far back</h3>
+            <p className="pe-muted">Full messages give CRM more to work with: signatures, commitments and what was said. {older ? 'Everything before that is read too, as who, when and the subject. ' : ''}Calendars are read in full. Each account below has its own setting.</p>
+            {configure.error && <InlineError>{configure.error}</InlineError>}
+          </div>
+          <Select label="Read full messages from" value={ranges.length === 1 ? String(ranges[0]) : ''} placeholder={ranges.length === 1 ? undefined : 'Different per account'} disabled={saving}
+            options={[{ value: '30', label: 'The last 30 days' }, { value: '90', label: 'The last 90 days' }, { value: '365', label: 'The last year' }]} onChange={(value) => { if (value) void readBack(value); }} />
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function SourcesView() {
@@ -67,6 +111,7 @@ export function SourcesView() {
   const reload = () => { void sources.reload(); };
   return (
     <div className="pe-stack pe-stack--loose">
+      <Updates data={data} reload={reload} />
       <SourcesScreen
         accounts={accounts}
         imports={data.imports.map((item) => ({ id: item.source, name: item.label, kind: item.format === 'linkedin' ? 'LinkedIn export' : item.format === 'vcard' ? 'vCard' : 'CSV', importedAt: item.importedAt, records: (item.counts.created ?? 0) + (item.counts.updated ?? 0) + (item.counts.merged ?? 0), status: 'imported' }))}

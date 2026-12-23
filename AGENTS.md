@@ -53,7 +53,7 @@ All of Ri's rules still hold (they're in `legacy/AGENTS.ri.md`), with these chan
 - A prompt's `messages` runs as the connection, and the core doesn't filter what it reads. Read only through CRM's own handlers (`run` in `kit.ts`, as "Prepare for a meeting" calls `search_people`), never a query of your own, and change nothing. Say why a prompt can't be prepared by throwing an `Error` with a message for the person. Add-only connections get no prompts or instructions (CRM has no add actions anyway).
 - Writes go through `ctx.mutate` with the request id (`requestId` on every action). Updates check `expectedRevision` and return a conflict instead of overwriting.
 - AI runs only through `callAi`, only when extraction is on. With it off, no `ri__ai_text` call may happen.
-- Append migrations to `src/crm/domain/migrations.ts` (`app-0005` next). Applied SQL is immutable and checksum-checked; one statement per `-- statement-breakpoint`.
+- Append migrations to `src/crm/domain/migrations.ts` (`app-0007` next). Applied SQL is immutable and checksum-checked; one statement per `-- statement-breakpoint`.
 - Copy: no em or long dashes, avoid semicolons, no sparkle or wand icons.
 
 ## Hosting

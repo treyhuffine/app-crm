@@ -1,7 +1,9 @@
 import { AppError } from '../../lib/contract.js';
 import { decodeCursor, encodeCursor, type AccessScope } from '../../lib/data.js';
+import { emailDomain, isPersonalMailDomain } from '../../lib/sources.js';
 import { z } from 'zod/v3';
 import { iso, newId, type Ctx, type Param } from './context.js';
+import { NO_CONTACT, contactFor, countContact, latestContact } from './contact.js';
 import { attachKey, ensureKey, observe, type KeyKind } from './identity.js';
 import { Labels } from './coverage.js';
 import {
@@ -33,8 +35,8 @@ type Contribution = { name: string | null; rank: number; nameAt: string | null; 
 
 /**
  * Recompute everything derived about a person from base rows: which sources
- * support it, the name each source supplies, last direct exchange per source,
- * the owner's cached display values and its search rows. Idempotent.
+ * support it, the name each source supplies, last direct exchange and how often
+ * you're in touch per source, the owner's cached values and its search rows. Idempotent.
  */
 export function refreshPerson(ctx: Ctx, personId: string) {
   const person = getPersonRow(ctx, personId);
@@ -96,15 +98,18 @@ export function refreshPerson(ctx: Ctx, personId: string) {
     if (row.name && (!best || row.rank < best.rank || (row.rank === best.rank && (row.nameAt ?? '') > best.at))) best = { name: row.name, source, rank: row.rank, at: row.nameAt ?? '' };
     if (row.lastExchange && (!exchange || row.lastExchange > exchange)) exchange = row.lastExchange;
   }
+  const contact = countContact(ctx, personId);
   const display = person.name_override ?? best?.name ?? 'Unnamed contact';
   const nameSource = person.name_override ? person.collection : best?.source ?? null;
   const time = iso(ctx);
   ctx.db.run('DELETE FROM person_sources WHERE person_id = ?', personId);
   const keep = new Set<string>();
   for (const [source, row] of rows) {
+    const c = contact.bySource.get(source) ?? NO_CONTACT;
     ctx.db.run(
-      'INSERT INTO person_sources (id, created_at, updated_at, person_id, source_key, name, sort_name, name_rank, name_at, last_exchange_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO person_sources (id, created_at, updated_at, person_id, source_key, name, sort_name, name_rank, name_at, last_exchange_at, last_seen_at, emails, meetings, contact_score, first_contact_at, last_contact_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       `${personId}:${source}`, time, time, personId, source, row.name, row.name ? sortKey(row.name) : null, row.name ? row.rank : null, row.nameAt, row.lastExchange, row.lastSeen,
+      c.emails, c.meetings, c.score, c.first, c.last,
     );
     const ref = `person:${personId}:${source}`;
     keep.add(ref);
@@ -116,8 +121,11 @@ export function refreshPerson(ctx: Ctx, personId: string) {
     setSearchRow(ctx, ref, 'person', personId, OWNER_ONLY_SOURCE, [display, ...withheld].join(' '));
   }
   pruneSearchRows(ctx, 'person', personId, 'person:', keep);
-  if (display !== person.display_name || nameSource !== person.name_source || exchange !== person.last_exchange_at)
-    ctx.db.run('UPDATE persons SET display_name = ?, sort_name = ?, name_source = ?, last_exchange_at = ?, updated_at = ? WHERE id = ?', display, sortKey(display), nameSource, exchange, time, personId);
+  const { emails, meetings, score, first, last } = contact.all;
+  if (display !== person.display_name || nameSource !== person.name_source || exchange !== person.last_exchange_at
+    || emails !== person.emails || meetings !== person.meetings || score !== person.contact_score || first !== person.first_contact_at || last !== person.last_contact_at)
+    ctx.db.run('UPDATE persons SET display_name = ?, sort_name = ?, name_source = ?, last_exchange_at = ?, emails = ?, meetings = ?, contact_score = ?, first_contact_at = ?, last_contact_at = ?, updated_at = ? WHERE id = ?',
+      display, sortKey(display), nameSource, exchange, emails, meetings, score, first, last, time, personId);
 }
 
 // ─── Creation and edits ──────────────────────────────────────────────────────
@@ -360,9 +368,19 @@ export function peopleQuery(ctx: Ctx, scope: AccessScope, filters: PeopleFilters
   // Sort keys come from the same permitted rows as displayed values.
   let key: string;
   const keyParams: Param[] = [];
+  // People with nothing to sort by come last, whichever way the list runs.
+  const none = sort.direction === 'desc' ? "''" : "'9999'";
+  const contactKey = (column: 'last_contact_at' | 'contact_score', combine: 'MAX' | 'SUM') => {
+    if (scope.kind === 'owner') return `p.${column}`;
+    const s = scoped(scope, 'ps5.source_key');
+    keyParams.push(...s.params);
+    return `(SELECT ${combine}(ps5.${column}) FROM person_sources ps5 WHERE ps5.person_id = p.id AND ${s.sql})`;
+  };
   switch (sort.key) {
-    case 'last_exchange': key = `COALESCE(${exchangeExpr}, '')`; keyParams.push(...exchangeParams); break;
-    case 'next_meeting': key = `COALESCE(${meetingExpr}, '9999')`; break;
+    case 'last_contact': key = `COALESCE(${contactKey('last_contact_at', 'MAX')}, ${none})`; break;
+    case 'most_contact': key = `COALESCE(${contactKey('contact_score', 'SUM')}, 0)`; break;
+    case 'last_exchange': key = `COALESCE(${exchangeExpr}, ${none})`; keyParams.push(...exchangeParams); break;
+    case 'next_meeting': key = `COALESCE(${meetingExpr}, ${none})`; break;
     case 'added': key = 'p.created_at'; break;
     case 'next_action': {
       const c = scoped(scope, 'c.source_key'), t = scoped(scope, 't.collection'), o = opportunityFilter(scope, 'o');
@@ -372,7 +390,7 @@ export function peopleQuery(ctx: Ctx, scope: AccessScope, filters: PeopleFilters
         UNION ALL SELECT op.person_id, o.next_action_date FROM opportunity_people op JOIN opportunities o ON o.id = op.opportunity_id WHERE o.archived_at IS NULL AND o.next_action_date IS NOT NULL AND ${o.sql}) GROUP BY pid)`);
       cteParams.push(...c.params, ...t.params, ...o.params);
       joins.push('LEFT JOIN due ON due.pid = p.id');
-      key = "COALESCE(due.d, '9999')";
+      key = `COALESCE(due.d, ${none})`;
       break;
     }
     default:
@@ -421,6 +439,8 @@ export function summarizePeople(ctx: Ctx, scope: AccessScope, ids: string[]): Pe
     const person = rows.get(id);
     if (!person) return [];
     const affiliation = bestAffiliation(ctx, scope, id, today);
+    const email = primaryEmail(ctx, scope, id);
+    const domain = email ? emailDomain(email) : null;
     return [{
       id,
       name: personName(ctx, scope, person),
@@ -430,10 +450,13 @@ export function summarizePeople(ctx: Ctx, scope: AccessScope, ids: string[]): Pe
       company: affiliation.company,
       role: affiliation.role ?? (canSee(scope, person.collection) ? person.headline : null),
       affiliationStatus: affiliation.status,
+      emailDomain: isPersonalMailDomain(domain) ? null : domain,
       lastExchangeAt: lastExchange(ctx, scope, person),
+      lastContact: latestContact(ctx, scope, id, nowIso),
+      contact: contactFor(ctx, scope, person),
       nextAction: nextActionFor(ctx, scope, { kind: 'person', id }, today),
       nextMeeting: nextMeeting(ctx, scope, id, nowIso),
-      primaryEmail: primaryEmail(ctx, scope, id),
+      primaryEmail: email,
       lists: memberLists(ctx, scope, id),
       sourceLabels: sourceLabels(ctx, scope, 'person_sources', 'person_id', id, labels),
       addedAt: person.created_at,

@@ -267,3 +267,37 @@ test("a connection limited to some sources sees only those, and not the person's
     expect(host.failures).toEqual([]);
   } finally { await host.close(); }
 });
+
+test("the People list opens on recent contact, sorts by name on request, and a pop-up closes on a click outside unless something was typed", async ({ page }) => {
+  const host = await openHost(page, { write: true });
+  const view = host.view;
+  await host.mount("open_crm", { path: "/people" });
+  const firstName = view.locator(".pe-name-cell__name").first();
+  await expect(firstName).toHaveText("Maya Chen");
+  await expect(view.getByRole("columnheader", { name: "Last contact" })).toBeVisible();
+  await view.getByLabel("Sort", { exact: true }).selectOption({ label: "Name, A to Z" });
+  await expect(firstName).toHaveText("Alex Rivera");
+
+  // A press and release on the backdrop closes it. One inside doesn't.
+  await view.getByRole("button", { name: "Columns" }).click();
+  const columns = view.getByRole("dialog", { name: "Columns" });
+  await expect(columns).toBeVisible();
+  await columns.getByRole("heading", { name: "Columns" }).click();
+  await expect(columns).toBeVisible();
+  await host.page.mouse.click(8, 8);
+  await expect(columns).toBeHidden();
+
+  // Text someone typed is kept, and it says how to leave without it.
+  await view.getByRole("button", { name: "Add person" }).click();
+  const add = view.getByRole("dialog").first();
+  await expect(add).toBeVisible();
+  await add.getByRole("textbox").first().fill("Someone new");
+  await host.page.mouse.click(8, 8);
+  await expect(add).toBeVisible();
+  await expect(add.getByText("What you typed isn’t saved.")).toBeVisible();
+  await add.getByRole("textbox").first().fill("");
+  await host.page.mouse.click(8, 8);
+  await expect(add).toBeHidden();
+  expect(host.failures).toEqual([]);
+  await host.close();
+});

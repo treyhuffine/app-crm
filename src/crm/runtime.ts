@@ -26,7 +26,7 @@ import { FIXTURE_ACCOUNTS } from './fixtures/seed.js';
 import { createContext, type Ctx, type Db, type ScopeResolver } from './domain/context.js';
 import { resolveScope } from './domain/scope.js';
 import { ensureDefaultCollection } from './domain/sources.js';
-import { ensureSearchIndex } from './domain/reindex.js';
+import { ensureDerived, ensureSearchIndex } from './domain/reindex.js';
 import { LEND_CHANGED_KEY } from './domain/sync.js';
 
 // ─── The database ────────────────────────────────────────────────────────────
@@ -55,6 +55,7 @@ export function openContext(boot: { platform: Platform; instanceId: string }, op
   ctx.db.tx(() => ensureDefaultCollection(ctx));
   // Rows written under older search rules are rebuilt once, guarded by a stored version.
   ensureSearchIndex(ctx);
+  ensureDerived(ctx);
   // Interrupted steps resume from their committed checkpoint on the next run.
   ctx.jobs.recover();
   return ctx;

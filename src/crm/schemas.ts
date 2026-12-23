@@ -84,18 +84,19 @@ export const opportunityFiltersSchema = z.object({
 }).strict();
 export type OpportunityFilters = z.infer<typeof opportunityFiltersSchema>;
 
-export const PEOPLE_SORTS = ['name', 'last_exchange', 'next_action', 'next_meeting', 'added'] as const;
+/** `last_contact` is the latest email or meeting. `most_contact` is how often you're in touch, both ways. */
+export const PEOPLE_SORTS = ['name', 'last_contact', 'most_contact', 'last_exchange', 'next_action', 'next_meeting', 'added'] as const;
 export const ORGANIZATION_SORTS = ['name', 'last_exchange', 'next_action', 'added'] as const;
 export const OPPORTUNITY_SORTS = ['stage', 'title', 'next_action', 'target_date', 'added'] as const;
 export const sortSchema = z.object({
-  key: z.enum(['name', 'last_exchange', 'next_action', 'next_meeting', 'added', 'stage', 'title', 'target_date']),
+  key: z.enum(['name', 'last_contact', 'most_contact', 'last_exchange', 'next_action', 'next_meeting', 'added', 'stage', 'title', 'target_date']),
   direction: z.enum(['asc', 'desc']),
 }).strict();
 export type Sort = z.infer<typeof sortSchema>;
-export const PEOPLE_COLUMNS = ['company', 'last_exchange', 'next_action', 'next_meeting', 'primary_email', 'lists', 'coverage', 'added'] as const;
+export const PEOPLE_COLUMNS = ['company', 'last_contact', 'contact', 'last_exchange', 'next_action', 'next_meeting', 'primary_email', 'lists', 'coverage', 'added'] as const;
 export const ORGANIZATION_COLUMNS = ['people', 'last_exchange', 'next_action', 'domain', 'lists', 'coverage', 'added'] as const;
 export const OPPORTUNITY_COLUMNS = ['organization', 'stage', 'next_action', 'target_date', 'value', 'people'] as const;
-export const columnSchema = z.enum(['company', 'last_exchange', 'next_action', 'next_meeting', 'primary_email', 'lists', 'coverage', 'added', 'people', 'domain', 'organization', 'stage', 'target_date', 'value']);
+export const columnSchema = z.enum(['company', 'last_contact', 'contact', 'last_exchange', 'next_action', 'next_meeting', 'primary_email', 'lists', 'coverage', 'added', 'people', 'domain', 'organization', 'stage', 'target_date', 'value']);
 
 // ─── Shared fragments ────────────────────────────────────────────────────────
 
@@ -120,7 +121,13 @@ export const personSummarySchema = z.object({
   company: refSchema.nullable(),
   role: z.string().max(200).nullable(),
   affiliationStatus: z.enum(['current', 'observed', 'former', 'uncertain']).nullable(),
+  /** Where their address is, such as fieldwork.example. Null for a shared mail provider like Gmail. Not proof of an employer. */
+  emailDomain: z.string().max(320).nullable(),
   lastExchangeAt: instantSchema.nullable(),
+  /** The latest direct email or meeting, and its subject. */
+  lastContact: z.object({ at: instantSchema, kind: z.enum(['email', 'meeting']), title: z.string().max(300).nullable() }).strict().nullable(),
+  /** Direct emails and meetings so far, and since when. */
+  contact: z.object({ emails: z.number().int().min(0), meetings: z.number().int().min(0), since: instantSchema.nullable() }).strict(),
   nextAction: nextActionSchema.nullable(),
   nextMeeting: nextMeetingSchema.nullable(),
   primaryEmail: z.string().max(320).nullable(),
@@ -387,6 +394,8 @@ export const organizationSummarySchema = z.object({
   archived: z.boolean(),
   domain: z.string().max(253).nullable(),
   peopleCount: z.number().int().min(0),
+  /** Up to three of the people you know there, the ones you're most in touch with first. */
+  people: z.array(refSchema).max(3),
   lastExchangeAt: instantSchema.nullable(),
   nextAction: nextActionSchema.nullable(),
   lists: z.array(refSchema).max(20),

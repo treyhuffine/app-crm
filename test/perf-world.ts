@@ -127,15 +127,17 @@ export interface TimedCall { label: string; group: 'owner' | 'chat'; runs: numbe
 
 export async function timedCalls(world: World): Promise<TimedCall[]> {
   const { me, narrow, personIds, orgIds } = world;
-  const sorts = ['name', 'last_exchange', 'next_action', 'added', 'next_meeting'] as const;
+  const sorts = ['name', 'last_contact', 'most_contact', 'last_exchange', 'next_action', 'added', 'next_meeting'] as const;
+  const byName = { key: 'name', direction: 'asc' };
   const orgSorts = ['name', 'added', 'next_action', 'last_exchange'] as const;
   const terms = ['maya', 'chen', 'priya shah', 'north', 'company12', 'planning', 'rivera', 'zz'];
   const chatTerms = ['maya', 'bell', 'north'];
   let cursor: string | null = null;
-  const visible = (await call('list_people', { limit: 50 }, narrow)).items.map((item: { id: string }) => item.id);
+  const visible = (await call('list_people', { limit: 50, sort: byName }, narrow)).items.map((item: { id: string }) => item.id);
   return [
-    { label: 'list_people first page by name', group: 'owner', runs: 30, variants: 1, work: () => call('list_people', { limit: 50 }, me) },
-    { label: 'list_people with each sort', group: 'owner', runs: 40, variants: 10, work: (index) => call('list_people', { limit: 50, sort: { key: sorts[index % 5], direction: index % 2 ? 'asc' : 'desc' } }, me) },
+    { label: 'list_people first page by name', group: 'owner', runs: 30, variants: 1, work: () => call('list_people', { limit: 50, sort: byName }, me) },
+    { label: 'list_people first page', group: 'owner', runs: 30, variants: 1, work: () => call('list_people', { limit: 50 }, me) },
+    { label: 'list_people with each sort', group: 'owner', runs: 42, variants: 14, work: (index) => call('list_people', { limit: 50, sort: { key: sorts[index % 7], direction: index % 2 ? 'asc' : 'desc' } }, me) },
     { label: 'list_people paging 100 per page', group: 'owner', runs: 30, variants: 2, work: async () => { const page: { nextCursor: string | null } = await call('list_people', { limit: 100, ...(cursor ? { cursor } : {}) }, me); cursor = page.nextCursor; } },
     { label: 'list_people filtered by company, list and last exchange', group: 'owner', runs: 30, variants: 1, work: (index) => call('list_people', { limit: 50, filters: { organizationIds: [orgIds[index % 50]], lastExchange: { olderThanDays: 30, includeNone: true } } }, me) },
     { label: 'list_people with next meeting filter', group: 'owner', runs: 20, variants: 1, work: () => call('list_people', { limit: 50, filters: { nextMeeting: { withinDays: 30 } } }, me) },
@@ -146,7 +148,8 @@ export async function timedCalls(world: World): Promise<TimedCall[]> {
     { label: 'list_organizations', group: 'owner', runs: 30, variants: orgSorts.length, work: (index) => call('list_organizations', { limit: 50, sort: { key: orgSorts[index % 4], direction: 'asc' } }, me) },
     { label: 'get_organization', group: 'owner', runs: 30, variants: 1, work: (index) => call('get_organization', { id: orgIds[(index * 37) % orgIds.length] }, me) },
     { label: 'get_today', group: 'owner', runs: 20, variants: 1, work: () => call('get_today', {}, me) },
-    { label: 'chat list_people by name', group: 'chat', runs: 30, variants: 1, work: () => call('list_people', { limit: 50 }, narrow) },
+    { label: 'chat list_people by name', group: 'chat', runs: 30, variants: 1, work: () => call('list_people', { limit: 50, sort: byName }, narrow) },
+    { label: 'chat list_people', group: 'chat', runs: 30, variants: 1, work: () => call('list_people', { limit: 50 }, narrow) },
     { label: 'chat list_people by last exchange', group: 'chat', runs: 30, variants: 1, work: () => call('list_people', { limit: 50, sort: { key: 'last_exchange', direction: 'desc' } }, narrow) },
     { label: 'chat search_people', group: 'chat', runs: 30, variants: chatTerms.length, work: (index) => call('search_people', { text: chatTerms[index % chatTerms.length], limit: 20 }, narrow) },
     { label: 'chat get_person', group: 'chat', runs: 30, variants: 1, work: (index) => call('get_person', { id: visible[index % visible.length] }, narrow) },

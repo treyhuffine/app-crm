@@ -2,6 +2,7 @@ import { AppError } from '../../lib/contract.js';
 import { accountSource, plainError } from '../../lib/data.js';
 import type { AppInvocation } from '../../lib/contract.js';
 import { calendarCoverage, changeMailWindow, mailCoverage, type CalendarCheckpoint, type MailCheckpoint } from '../../lib/sources.js';
+import { z } from 'zod/v3';
 import { aiTiming, aiWindow } from './ai.js';
 import { iso, newId, type Ctx } from './context.js';
 import { Labels, extractionSetting, type ExtractionSetting } from './coverage.js';
@@ -65,6 +66,49 @@ export function saveCollection(ctx: Ctx, input: { key?: string; label: string; a
   return input.key;
 }
 
+/** What one account has read: the range it reads in full, and the history before it. */
+function accountCoverage(account: { kind: 'mail' | 'calendar'; checkpoint: unknown }) {
+  if (account.kind === 'mail') return mailCoverage(account.checkpoint as MailCheckpoint | null);
+  const map = (account.checkpoint ?? {}) as Record<string, CalendarCheckpoint>;
+  const parts = Object.values(map).map((checkpoint) => calendarCoverage(checkpoint));
+  const older = parts.map((part) => part.older!);
+  return {
+    from: parts.map((part) => part.from).filter(Boolean).sort()[0] ?? null, to: parts.map((part) => part.to).filter(Boolean).sort().at(-1) ?? null, partial: !parts.length || parts.some((part) => part.partial),
+    older: { started: older.some((item) => item.started), complete: !!older.length && older.every((item) => item.complete), from: older.map((item) => item.from).filter(Boolean).sort()[0] ?? null },
+  };
+}
+
+export const importProgressSchema = z.object({
+  /** Mailboxes and calendars being read, and how many of them have everything the owner asked for. */
+  total: z.number().int().min(0), finished: z.number().int().min(0),
+  /** How far back the slowest unfinished mailbox and calendar have got. Null before the first page. */
+  mailBackTo: z.string().nullable(), calendarBackTo: z.string().nullable(),
+  mailLeft: z.number().int().min(0), calendarLeft: z.number().int().min(0),
+}).strict();
+export type ImportProgress = z.infer<typeof importProgressSchema>;
+/**
+ * How far the first import has got, or null when there's nothing left to bring in. Accounts the
+ * owner paused, and those Ri doesn't let CRM read, aren't waited for.
+ */
+export function importProgress(ctx: Ctx, access: Access | null): ImportProgress | null {
+  const known = ctx.accounts.list();
+  const progress: ImportProgress = { total: 0, finished: 0, mailBackTo: null, calendarBackTo: null, mailLeft: 0, calendarLeft: 0 };
+  for (const grant of access?.accounts ?? []) {
+    const kind = grant.binding;
+    if (kind !== 'mail' && kind !== 'calendar') continue;
+    const account = known.find((item) => item.account === grant.account && item.kind === kind);
+    if (account?.paused || account?.status === 'reconnect') continue;
+    progress.total++;
+    const coverage = account ? accountCoverage(account) : null;
+    const older = olderHistory(ctx, grant.account, kind);
+    if (coverage && !coverage.partial && (!older || coverage.older?.complete)) { progress.finished++; continue; }
+    const back = (coverage?.older?.started ? coverage.older.from : null) ?? coverage?.from ?? null;
+    if (kind === 'mail') { progress.mailLeft++; if (back && (!progress.mailBackTo || back > progress.mailBackTo)) progress.mailBackTo = back; }
+    else { progress.calendarLeft++; if (back && (!progress.calendarBackTo || back > progress.calendarBackTo)) progress.calendarBackTo = back; }
+  }
+  return progress.finished < progress.total ? progress : null;
+}
+
 export function listSources(ctx: Ctx, access: Access | null) {
   const labels = new Labels(ctx);
   const granted = new Map((access?.accounts ?? []).map((grant) => [`${grant.account}:${grant.binding}`, grant]));
@@ -83,15 +127,7 @@ export function listSources(ctx: Ctx, access: Access | null) {
     const source = accountSource(account.account);
     const grant = granted.get(`${account.account}:${account.kind}`);
     const job = ctx.jobs.find(account.kind, source);
-    const coverage = account.kind === 'mail' ? mailCoverage(account.checkpoint as MailCheckpoint | null) : (() => {
-      const map = (account.checkpoint ?? {}) as Record<string, CalendarCheckpoint>;
-      const parts = Object.values(map).map((checkpoint) => calendarCoverage(checkpoint));
-      const older = parts.map((part) => part.older!);
-      return {
-        from: parts.map((part) => part.from).filter(Boolean).sort()[0] ?? null, to: parts.map((part) => part.to).filter(Boolean).sort().at(-1) ?? null, partial: !parts.length || parts.some((part) => part.partial),
-        older: { started: older.some((item) => item.started), complete: !!older.length && older.every((item) => item.complete), from: older.map((item) => item.from).filter(Boolean).sort()[0] ?? null },
-      };
-    })();
+    const coverage = accountCoverage(account);
     const older = coverage.older ?? { started: false, complete: false, from: null };
     const pending = Number(ctx.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM work_items WHERE source_key = ? AND state = 'pending'", source)?.count ?? 0);
     const failed = Number(ctx.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM work_items WHERE source_key = ? AND state = 'failed'", source)?.count ?? 0) + (job?.state === 'failed' ? 1 : 0);

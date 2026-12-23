@@ -279,6 +279,19 @@ The service definition: through `ff47742` only `serve --install` wrote the launc
 
 ## Evidence
 
+December 23, 2026, core 0.2.16 (CRM `v0.2.8`):
+- **People opens on who you were last in touch with, not A to Z.** A Sort menu offers Recently in touch, Most in touch, Longest since contact, Next meeting, Next action due, Newest in CRM and Name. The choice is remembered per list. A saved view keeps its own sort. Companies opens on the latest exchange.
+  - Contact is an email sent straight to them or by them to you, or a small meeting that has started and that you didn't decline. "Most in touch" counts at most three received for each one sent, so someone who writes often and gets no answer doesn't lead.
+  - Assistants get the same new default. Results that relied on name order should pass `sort`.
+- **The list has something in it from the first import.** New columns: Last contact (when, and about what) and In touch (emails, meetings, since when). Company falls back to the address's domain, except for shared mail providers. Companies names the people you know there. A default column with nothing in it yet stays out until it has something.
+  - Migration `app-0006` stores the counts per person and per source. A narrower caller gets the sum of its own sources, never the owner's totals.
+- **Names lose the quotation marks a mail program wrapped them in** ('Maya Chen'). O'Brien, 't Hooft and Robert "Bob" Smith keep theirs. People already saved are corrected once at the next start (2.4 s for 10,000 people and 100,000 conversations at a load average of 54). A name you typed is never changed.
+- **It says when history is still coming in**, with how far back it has got, on Today, People, Companies and Sources. An open view reloads every 15 seconds while it does.
+- **Check now** (People, Companies, Sources) looks for new mail and calendar changes in every account, for up to about 25 seconds. It's an action only the view can call, `check_now`. Sources can also set how far back full messages are read for every mailbox at once.
+- **A click outside closes a pop-up**, unless something was typed in it. Then it stays and says so.
+- **Wording:** "Not allowed by Ri" is now "Can't be read", and the banner says "CRM can't read one account". The refusal can be Google's, when mail was never granted.
+- **Tests:** `test/contact.test.ts` (names, counts, scope, order, a meeting that starts, Check now, import progress), and a browser test for the default order, the Sort menu and pop-ups. `pnpm typecheck`, `pnpm test` (203) and `pnpm test:host` (6) pass. Not run: Ri itself, or a real Gmail or Calendar account.
+
 December 9, 2026, core 0.2.16 (CRM `v0.2.7`):
 - **All of your history, not only the last 90 days.** Once the window's full messages are in, CRM reads everything older, with no AI:
   - Mail is read by its headers alone (who, when, subject) from Gmail's metadata, walking back with `before:` from the window's start. No message text is fetched or stored, and nothing is queued for extraction.

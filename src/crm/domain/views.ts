@@ -14,13 +14,13 @@ import {
 type ViewRow = { id: string; revision: number; label: string; record_kind: SavedView['recordKind']; filters: string; sort: string; columns: string; list_id: string | null; pipeline_id: string | null; navigation: 'picker' | 'pinned'; collection: string; archived_at: string | null };
 
 export const DEFAULT_SORT: Record<SavedView['recordKind'], Sort> = {
-  person: { key: 'name', direction: 'asc' },
-  organization: { key: 'name', direction: 'asc' },
+  person: { key: 'last_contact', direction: 'desc' },
+  organization: { key: 'last_exchange', direction: 'desc' },
   opportunity: { key: 'stage', direction: 'asc' },
 };
 export const DEFAULT_COLUMNS: Record<SavedView['recordKind'], SavedView['columns']> = {
-  person: ['company', 'last_exchange', 'next_action'],
-  organization: ['people', 'last_exchange', 'next_action'],
+  person: ['company', 'last_contact', 'contact', 'next_meeting', 'next_action'],
+  organization: ['people', 'last_exchange', 'next_action', 'domain'],
   opportunity: ['organization', 'stage', 'next_action'],
 };
 
@@ -132,6 +132,9 @@ export const navigationSchema = z.object({
   pipelines: z.enum(['shown', 'hidden']),
   landing: z.string().regex(/^(today|people|follow-ups|companies|pipelines|sources|view:[A-Za-z0-9-]{1,64})$/),
   companiesOffered: z.boolean(),
+  /** How the owner last sorted each list, kept until they choose another. */
+  peopleSort: sortSchema.optional(),
+  companiesSort: sortSchema.optional(),
 }).strict();
 export type Navigation = z.infer<typeof navigationSchema>;
 export const DEFAULT_NAVIGATION: Navigation = { companies: 'hidden', pipelines: 'hidden', landing: 'today', companiesOffered: false };
@@ -141,7 +144,7 @@ export function getNavigation(ctx: Ctx): Navigation {
 /** Add view and Hide view change navigation only. Records, grants, sync and task links are untouched. */
 export function saveNavigation(ctx: Ctx, input: Partial<Navigation> & { pinViewIds?: string[]; unpinViewIds?: string[] }) {
   const current = getNavigation(ctx);
-  const next = navigationSchema.parse({ ...current, ...Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && key in current)) });
+  const next = navigationSchema.parse({ ...current, ...Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && key in navigationSchema.shape)) });
   if (next.landing.startsWith('view:') && !ctx.db.get('SELECT 1 AS ok FROM saved_views WHERE id = ? AND archived_at IS NULL', next.landing.slice(5))) throw new AppError('not_found', 'That view is no longer available');
   ctx.settings.set('navigation', next);
   const time = iso(ctx);

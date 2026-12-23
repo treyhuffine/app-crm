@@ -54,7 +54,7 @@ describe('import preview and apply', () => {
     expect(applied.counts).toMatchObject({ created: 3, companies: 1 });
     const again = await call('apply_import', { previewId: preview.previewId, digest: preview.digest }, me);
     expect(again).toEqual(applied);
-    const people = await call('list_people', { limit: 10 }, me);
+    const people = await call('list_people', { limit: 10, sort: { key: 'name', direction: 'asc' } }, me);
     expect(people.items.map((item: { name: string }) => item.name)).toEqual(['José Álvarez', 'Maya Chen', 'Priya Shah']);
     const jose = people.items[0];
     expect(jose.company.name).toBe('Fieldwork');

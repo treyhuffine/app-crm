@@ -6,15 +6,15 @@ import { accessOf, ctx, granted, hubAccounts, readScope, requireOwner, writeScop
 import { Labels, extractionSetting } from '../domain/coverage.js';
 import { dataRevision, isAccountSource, touch } from '../domain/scope.js';
 import { describeViewContext, viewContextSchema } from '../domain/context-packets.js';
-import { configureSource, deleteSourceData, listSources, pauseSource, saveCollection, setExtraction } from '../domain/sources.js';
-import { backgroundStep, type JobKind } from '../domain/sync.js';
+import { configureSource, deleteSourceData, importProgress, importProgressSchema, listSources, pauseSource, saveCollection, setExtraction } from '../domain/sources.js';
+import { backgroundStep, checkNow, type JobKind } from '../domain/sync.js';
 import { aiTimingSchema, aiWorkWaiting, runAiNow, setAiTiming } from '../domain/ai.js';
 import { listExclusions, saveExclusion } from '../domain/exclusions.js';
 import { applyImport, previewImport } from '../domain/imports/import.js';
 import { exportPart, EXPORT_TABLES } from '../domain/export.js';
 import { getNavigation, pinnedViews, saveNavigation, navigationSchema } from '../domain/views.js';
 import { seedFixtures, shouldSeed } from '../fixtures/seed.js';
-import { ACCOUNT_NAME_MAX, collectionKeySchema, sourceKeySchema, sourceShareSchema } from '../schemas.js';
+import { ACCOUNT_NAME_MAX, collectionKeySchema, sortSchema, sourceKeySchema, sourceShareSchema } from '../schemas.js';
 import { DIGEST, ID, T } from './examples.js';
 import { READ_ERRORS, RESOURCE, SYNC_ERRORS, WRITE_ERRORS, action, withAccount } from './shared.js';
 
@@ -33,6 +33,8 @@ const openData = z.object({
   access: z.object({ actorId: z.string().max(200), sources: z.array(sourceShareSchema).max(200) }).strict().nullable(),
   query: z.record(z.string().max(64), z.string().max(1024)),
   attention: z.object({ reconnect: z.number().int().min(0), failed: z.number().int().min(0), reviews: z.number().int().min(0) }).strict(),
+  /** How far the import has got, while mail or calendar history is still coming in. */
+  importing: importProgressSchema.nullable(),
 }).strict();
 export type OpenData = z.infer<typeof openData>;
 
@@ -64,7 +66,7 @@ export const commonActions = [
     examples: [{ input: { path: '/today', query: {} }, output: { resource: RESOURCE, data: {
       revision: 'o12', route: { section: 'today', id: null }, fixture: true, owner: true, canWrite: true, setup: { people: 6, organizations: 3, accounts: 2, grantedAccounts: 0, hubChecked: true },
       navigation: { companies: 'shown', pipelines: 'shown', landing: 'today', companiesOffered: false }, pinnedViews: [], extraction: { status: 'paused', reason: null }, collections: [{ key: 'manual', label: 'Your records' }], access: null,
-      query: {}, attention: { reconnect: 0, failed: 0, reviews: 1 },
+      query: {}, attention: { reconnect: 0, failed: 0, reviews: 1 }, importing: null,
     }, scope: { actions: ['list_people', 'get_person'] } } }],
     handler(input, invocation) {
       const c = ctx();
@@ -100,6 +102,7 @@ export const commonActions = [
           failed: Number(c.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM work_items WHERE state = 'failed'")?.count ?? 0),
           reviews: Number(c.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM identity_reviews WHERE state = 'open'")?.count ?? 0),
         } : { reconnect: 0, failed: 0, reviews: 0 },
+        importing: owner ? importProgress(c, accessOf(invocation)) : null,
       };
       if (where.section === 'today' && input.query.view?.startsWith('view:') && navigation.landing.startsWith('view:')) data.route = { section: 'people', id: null };
       return { resource: RESOURCE, data, scope: { actions: owner && invocation.audience === 'user' ? userActions : readActions } };
@@ -223,6 +226,21 @@ export const commonActions = [
       return backgroundStep(c, invocation, { scope, sources: new Set([input.source]), accounts, automaticOnly: false, only: input.source });
     },
   }),
+  action({
+    name: 'check_now',
+    description: 'Look for new mail and calendar changes in every account now, rather than at the next five-minute update. Reads at most a page or two per account and stops after about 25 seconds. History still coming in continues on its own.',
+    input: z.object({}).strict(),
+    output: z.object({ checked: z.number().int().min(0), accounts: z.number().int().min(0), busy: z.boolean(), failed: z.number().int().min(0) }).strict(),
+    audience: ['user'], effect: 'app_write', retry: 'idempotent', errors: SYNC_ERRORS, timeoutMs: 60000, visibility: 'app',
+    examples: [{ input: {}, output: { checked: 3, accounts: 3, busy: false, failed: 0 } }],
+    async handler(_input: Record<string, never>, invocation: AppInvocation) {
+      const c = ctx(), scope = writeScope(invocation); requireOwner(scope);
+      const accounts = accessOf(invocation)?.accounts ?? [];
+      // The fictional preview has no accounts to read.
+      if (invocation.principal.kind === 'fixture') return { checked: accounts.length, accounts: accounts.length, busy: false, failed: 0 };
+      return checkNow(c, invocation, { scope, accounts });
+    },
+  }),
   ...(['run_background_step', 'sync_step', 'enrich_step'] as const).map((name) => action({
     name,
     description: name === 'run_background_step'
@@ -334,8 +352,8 @@ export const commonActions = [
   }),
   action({
     name: 'save_navigation',
-    description: 'Add or hide the Companies and Pipelines views, pin or unpin saved views, and choose the landing view. Navigation only: records, grants, sync and task links are unchanged.',
-    input: z.object({ companies: z.enum(['shown', 'hidden']).optional(), pipelines: z.enum(['shown', 'hidden']).optional(), landing: z.string().max(80).optional(), companiesOffered: z.boolean().optional(), pinViewIds: z.array(z.string().max(128)).max(8).optional(), unpinViewIds: z.array(z.string().max(128)).max(8).optional() }).strict(),
+    description: 'Add or hide the Companies and Pipelines views, pin or unpin saved views, choose the landing view, and keep how the People and Companies lists are sorted. Navigation only: records, grants, sync and task links are unchanged.',
+    input: z.object({ companies: z.enum(['shown', 'hidden']).optional(), pipelines: z.enum(['shown', 'hidden']).optional(), landing: z.string().max(80).optional(), companiesOffered: z.boolean().optional(), peopleSort: sortSchema.optional(), companiesSort: sortSchema.optional(), pinViewIds: z.array(z.string().max(128)).max(8).optional(), unpinViewIds: z.array(z.string().max(128)).max(8).optional() }).strict(),
     output: navigationSchema,
     audience: ['user'], effect: 'app_write', retry: 'idempotent', errors: WRITE_ERRORS, visibility: 'app',
     examples: [{ input: { pipelines: 'shown' }, output: { companies: 'hidden', pipelines: 'shown', landing: 'today', companiesOffered: false } }],

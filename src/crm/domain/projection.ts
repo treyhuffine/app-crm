@@ -31,6 +31,11 @@ export interface PersonCore {
   location: string | null;
   how_met: string | null;
   my_read: string | null;
+  emails: number;
+  meetings: number;
+  contact_score: number;
+  first_contact_at: string | null;
+  last_contact_at: string | null;
 }
 export interface OrganizationCore {
   id: string;

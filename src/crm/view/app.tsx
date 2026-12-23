@@ -8,7 +8,7 @@ import { AffiliationDialog } from './person.js';
 import { OpportunityDialog, PipelinesView } from './pipelines.js';
 import { SourcesView } from './sources.js';
 import { FollowUpsView, TodayView } from './today.js';
-import { EvidenceDialog, FollowUpHost, PlusIcon, UiProvider, useSave, type CrmUi, type Route, type Section } from './shared.js';
+import { EvidenceDialog, FollowUpHost, ImportStrip, PlusIcon, UiProvider, useSave, type CrmUi, type Route, type Section } from './shared.js';
 
 function routeFrom(data: OpenData): Route {
   const query = { ...(data.query ?? {}) };
@@ -74,6 +74,15 @@ function Main({ data }: { data: OpenData }) {
   }, [route]);
   useEffect(() => { if (route.query.create === 'person' || route.query.create === 'company') { setCreate(route.query.create); commit({ ...route, query: Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== 'create')) }); } }, [route.query.create]);
 
+  // History comes in behind the scenes, so an open view looks again while it does.
+  const importing = !!data.importing;
+  const refresh = app.refresh;
+  useEffect(() => {
+    if (!importing) return;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 15_000);
+    return () => clearInterval(timer);
+  }, [importing, refresh]);
+
   const ui = useMemo<CrmUi>(() => ({
     data, route,
     go(next) { commit({ section: next.section ?? route.section, record: next.record === undefined ? route.record : next.record, query: next.query ?? (next.section && next.section !== route.section ? {} : route.query) }); },
@@ -105,8 +114,8 @@ function Main({ data }: { data: OpenData }) {
   const sectionLabel = tabs.find((tab) => tab.id === activeTab)?.label ?? 'People';
   const notice = data.fixture
     ? <Notice tone="info" title="Fictional preview">Invented people and messages. Nothing reads an account or sends anything.</Notice>
-    // Ri refused the account: access revoked, or a tool CRM needs left unticked. Sources names which.
-    : data.attention.reconnect > 0 ? <Notice tone="warning" title={`Ri isn't letting CRM read ${data.attention.reconnect === 1 ? 'one account' : `${data.attention.reconnect} accounts`}`} action={route.section === 'sources' ? undefined : <Button size="sm" onClick={() => commit({ section: 'sources', record: null, query: {} })}>See why</Button>}>Saved records stay available. CRM picks up again by itself once Ri allows it.</Notice>
+    // Ri or Google refused the account: access revoked, a tool left unticked, or mail never granted. Sources names which.
+    : data.attention.reconnect > 0 ? <Notice tone="warning" title={`CRM can't read ${data.attention.reconnect === 1 ? 'one account' : `${data.attention.reconnect} accounts`}`} action={route.section === 'sources' ? undefined : <Button size="sm" onClick={() => commit({ section: 'sources', record: null, query: {} })}>See why</Button>}>Sources says what's missing. Everything already saved stays, and CRM picks up again by itself once it's allowed.</Notice>
       : offerCompanies ? <Notice tone="info" title="Show Companies in navigation?" action={<ButtonRow><Button size="sm" onClick={async () => { await navigation.run({ companies: 'shown', companiesOffered: true }); navigation.reset(); setOfferCompanies(false); announce('Companies added to navigation'); }}>Show Companies</Button><Button size="sm" variant="quiet" onClick={async () => { await navigation.run({ companiesOffered: true }); navigation.reset(); setOfferCompanies(false); }}>Not now</Button></ButtonRow>}>You can always open a company from a person.</Notice>
         : undefined;
   const panelId = 'pe-section';
@@ -123,6 +132,7 @@ function Main({ data }: { data: OpenData }) {
           </div>
         </header>
         {notice && <div className="pe-notice-slot">{notice}</div>}
+        {data.setup.people > 0 && !route.record && ['today', 'people', 'companies'].includes(route.section) && <ImportStrip />}
         <SectionPanel panelId={panelId} value={activeTab}>
           {route.section === 'today' && <TodayView />}
           {route.section === 'people' && <Directory kind="person" />}

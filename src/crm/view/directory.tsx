@@ -3,17 +3,55 @@ import {
   Avatar, Button, ButtonRow, Checkbox, DataTable, Dialog, EmptyState, InlineError, Menu, SearchField, Select, SplitView, TextInput, useAnnounce, useQuery,
   type DataColumn, type DataTableSort, useRiApp,
 } from './kit/index.js';
-import type { Coverage, OrganizationSummary, PeopleFilters, PersonSummary, SavedView } from '../schemas.js';
-import { coverageLines, dateLabel, dayLabel, isOverdue, meetingLabel } from './format.js';
+import type { Coverage, OrganizationSummary, PeopleFilters, PersonSummary, SavedView, Sort } from '../schemas.js';
+import { contactText, coverageLines, dateLabel, dayLabel, isOverdue, meetingLabel, plainSubject, sinceLabel } from './format.js';
 import { CompanyWorkspace } from './company.js';
 import { PersonWorkspace } from './person.js';
-import { EmptyCell, Failure, Loading, RecordChip, useSave, useCrm } from './shared.js';
+import { CheckNow, EmptyCell, Failure, Loading, RecordChip, useSave, useCrm } from './shared.js';
 
 type Kind = 'person' | 'organization';
 type Page<T> = { items: T[]; nextCursor: string | null; total: number; coverage: Coverage; revision: string; unavailableFilters: string[]; columns: string[] };
-const PERSON_COLUMNS: Record<string, string> = { company: 'Company', last_exchange: 'Last exchange', next_action: 'Next action', next_meeting: 'Next meeting', primary_email: 'Primary email', lists: 'Lists', coverage: 'Sources', added: 'Date added' };
+const PERSON_COLUMNS: Record<string, string> = { company: 'Company', last_contact: 'Last contact', contact: 'In touch', next_meeting: 'Next meeting', next_action: 'Next action', last_exchange: 'Last email', primary_email: 'Primary email', lists: 'Lists', coverage: 'Sources', added: 'Date added' };
 const COMPANY_COLUMNS: Record<string, string> = { people: 'People you know', last_exchange: 'Last exchange', next_action: 'Next action', domain: 'Website', lists: 'Lists', coverage: 'Sources', added: 'Date added' };
-const SORT_FOR: Record<string, string> = { name: 'name', last_exchange: 'last_exchange', next_action: 'next_action', next_meeting: 'next_meeting', added: 'added' };
+const DEFAULT_COLUMNS: Record<Kind, string[]> = { person: ['company', 'last_contact', 'contact', 'next_meeting', 'next_action'], organization: ['people', 'last_exchange', 'next_action', 'domain'] };
+/** The sort each column's heading uses. */
+const SORT_FOR: Record<string, Sort['key']> = { name: 'name', last_contact: 'last_contact', contact: 'most_contact', last_exchange: 'last_exchange', next_action: 'next_action', next_meeting: 'next_meeting', added: 'added' };
+/** The way round each sort is most useful: newest and most first, soonest first, A to Z. */
+const NATURAL: Partial<Record<Sort['key'], Sort['direction']>> = { last_contact: 'desc', most_contact: 'desc', last_exchange: 'desc', added: 'desc' };
+const natural = (key: Sort['key']): Sort => ({ key, direction: NATURAL[key] ?? 'asc' });
+const PERSON_SORTS: { sort: Sort; label: string }[] = [
+  { sort: natural('last_contact'), label: 'Recently in touch' },
+  { sort: natural('most_contact'), label: 'Most in touch' },
+  { sort: { key: 'last_contact', direction: 'asc' }, label: 'Longest since contact' },
+  { sort: natural('next_meeting'), label: 'Next meeting' },
+  { sort: natural('next_action'), label: 'Next action due' },
+  { sort: natural('added'), label: 'Newest in CRM' },
+  { sort: natural('name'), label: 'Name, A to Z' },
+];
+const COMPANY_SORTS: { sort: Sort; label: string }[] = [
+  { sort: natural('last_exchange'), label: 'Recently in touch' },
+  { sort: { key: 'last_exchange', direction: 'asc' }, label: 'Longest since contact' },
+  { sort: natural('next_action'), label: 'Next action due' },
+  { sort: natural('added'), label: 'Newest in CRM' },
+  { sort: natural('name'), label: 'Name, A to Z' },
+];
+/** Sorts reached only from a heading, such as Name, Z to A. */
+const OTHER_SORTS: Record<string, string> = { 'name:desc': 'Name, Z to A', 'most_contact:asc': 'Least in touch', 'next_meeting:desc': 'Latest meeting first', 'next_action:desc': 'Latest action first', 'added:asc': 'Oldest in CRM', 'last_exchange:desc': 'Latest email', 'last_exchange:asc': 'Longest since an email' };
+const sortValue = (sort: Sort) => `${sort.key}:${sort.direction}`;
+/** Whether a column has anything to show for a row. */
+function hasValue(column: string, row: PersonSummary & OrganizationSummary): boolean {
+  switch (column) {
+    case 'company': return !!(row.company || row.role || row.emailDomain);
+    case 'last_contact': return !!row.lastContact;
+    case 'contact': return !!(row.contact.emails || row.contact.meetings);
+    case 'next_meeting': return !!row.nextMeeting;
+    case 'next_action': return !!row.nextAction;
+    case 'last_exchange': return !!row.lastExchangeAt;
+    case 'people': return row.peopleCount > 0;
+    case 'domain': return !!row.domain;
+    default: return true;
+  }
+}
 
 function parse<T>(value: string | undefined, fallback: T): T {
   if (!value) return fallback;
@@ -37,22 +75,29 @@ export function Directory({ kind }: { kind: Kind }) {
   useEffect(() => { if (debounced !== (q.q ?? '')) ui.setQuery({ q: debounced || null }); setPages([]); }, [debounced]);
   const viewKey = q.view ?? 'all';
   const filters = parse<PeopleFilters>(q.f, {});
-  const sort = { key: q.sort ?? 'name', direction: (q.dir as 'asc' | 'desc') ?? (q.sort === 'last_exchange' || q.sort === 'added' ? 'desc' : 'asc') };
   const views = useQuery<{ items: SavedView[] }>('list_views', { recordKind: kind, limit: 100 });
   const lists = useQuery<{ items: { id: string; name: string; revision: number; memberCount: number }[] }>('list_lists', { recordKind: kind, limit: 100 });
   const viewId = viewKey.startsWith('view:') ? viewKey.slice(5) : undefined;
+  // The sort chosen here, else the saved view's own, else the one they last used, else the most recent contact.
+  const sorts = kind === 'person' ? PERSON_SORTS : COMPANY_SORTS;
+  const chosen: Sort | null = q.sort ? { key: q.sort as Sort['key'], direction: (q.dir as Sort['direction'] | undefined) ?? natural(q.sort as Sort['key']).direction } : null;
+  const remembered = kind === 'person' ? ui.data.navigation.peopleSort : ui.data.navigation.companiesSort;
+  const sort: Sort = chosen ?? (viewId ? views.data?.items.find((view) => view.id === viewId)?.sort : remembered) ?? sorts[0]!.sort;
   const effective: PeopleFilters = { ...filters, ...(viewKey === 'pinned' ? { pinned: true } : {}), ...(viewKey === 'follow' ? { hasFollowUp: true } : {}), ...(viewKey.startsWith('list:') ? { listIds: [viewKey.slice(5)] } : {}), ...(debounced.trim() ? { text: debounced.trim() } : {}) };
-  const input = { limit: 50, filters: effective, sort, ...(viewId ? { viewId } : {}) };
+  const input = { limit: 50, filters: effective, ...(viewId && !chosen ? {} : { sort }), ...(viewId ? { viewId } : {}) };
   const action = kind === 'person' ? 'list_people' : 'list_organizations';
-  const first = useQuery<Page<PersonSummary & OrganizationSummary>>(action, kind === 'person' ? input : { ...input, filters: { ...(effective.text ? { text: effective.text } : {}), ...(effective.listIds ? { listIds: effective.listIds } : {}), ...(effective.hasFollowUp ? { hasFollowUp: true } : {}), ...(effective.lastExchange ? { lastExchange: effective.lastExchange } : {}), ...(effective.archived ? { archived: effective.archived } : {}) }, sort: { ...sort, key: sort.key === 'next_meeting' ? 'name' : sort.key } });
+  const first = useQuery<Page<PersonSummary & OrganizationSummary>>(action, kind === 'person' ? input : { ...input, filters: { ...(effective.text ? { text: effective.text } : {}), ...(effective.listIds ? { listIds: effective.listIds } : {}), ...(effective.hasFollowUp ? { hasFollowUp: true } : {}), ...(effective.lastExchange ? { lastExchange: effective.lastExchange } : {}), ...(effective.archived ? { archived: effective.archived } : {}) } });
   const more = useQuery<Page<PersonSummary & OrganizationSummary>>(action, { ...input, limit: 100, cursor: pages.at(-1) ?? '' }, { enabled: pages.length > 0 });
   const [extra, setExtra] = useState<(PersonSummary & OrganizationSummary)[]>([]);
   useEffect(() => { setExtra([]); setPages([]); }, [JSON.stringify(input)]);
   useEffect(() => { if (more.data && pages.length) setExtra((current) => [...current, ...more.data!.items.filter((item) => !current.some((row) => row.id === item.id))]); }, [more.data]);
-  const rows = useMemo(() => [...(first.data?.items ?? []), ...extra], [first.data, extra]);
+  // A reload can bring someone from a later page onto the first.
+  const rows = useMemo(() => { const top = first.data?.items ?? []; const shown = new Set(top.map((row) => row.id)); return [...top, ...extra.filter((row) => !shown.has(row.id))]; }, [first.data, extra]);
   const nextCursor = pages.length ? more.data?.nextCursor ?? null : first.data?.nextCursor ?? null;
   const viewColumns = viewId ? views.data?.items.find((view) => view.id === viewId)?.columns : undefined;
-  const columns = parse<string[]>(q.c, viewColumns ?? (kind === 'person' ? ['company', 'last_exchange', 'next_action'] : ['people', 'last_exchange', 'next_action']));
+  const columns = parse<string[]>(q.c, viewColumns ?? DEFAULT_COLUMNS[kind]);
+  // Unless someone picked the columns, one with nothing in it yet stays out until it has something.
+  const shownColumns = q.c || viewColumns || !first.data?.items.length ? columns : columns.filter((column) => first.data!.items.some((row) => hasValue(column, row)));
   const open = ui.route.record?.kind === (kind === 'person' ? 'person' : 'company') ? ui.route.record.id : null;
   const noun = kind === 'person' ? 'people' : 'companies';
   const bulk = useSave<{ results: { id: string; status: string; message: string | null }[]; saved: number }>('bulk_update_records');
@@ -62,6 +107,12 @@ export function Directory({ kind }: { kind: Kind }) {
   const host = useRiApp();
   useEffect(() => { host.selectRecords(rows.filter((row) => selected.includes(row.id)).map((row) => ({ id: row.id, title: row.name })), selected.length); }, [selected.join(',')]);
   useEffect(() => () => host.selectRecords([]), []);
+
+  // The owner's choice is kept for next time. A saved view keeps its own sort instead.
+  const sortBy = (next: Sort) => {
+    ui.setQuery({ sort: next.key, dir: next.direction });
+    if (ui.data.owner && !viewId) void navigation.run({ [kind === 'person' ? 'peopleSort' : 'companiesSort']: next }).then(navigation.reset, navigation.reset);
+  };
 
   const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length >= 50 ? current : [...current, id]);
   const table: DataColumn<PersonSummary & OrganizationSummary>[] = [
@@ -73,14 +124,22 @@ export function Directory({ kind }: { kind: Kind }) {
     { key: 'name', label: kind === 'person' ? 'Name' : 'Company', sortable: true, render: (row) => kind === 'person'
       ? <span className="pe-name-cell"><Avatar name={row.name} size="sm" /><span className="pe-name-cell__name">{row.name}</span></span>
       : <span className="pe-name-cell"><Avatar name={row.name} size="sm" className="pe-square" /><span className="pe-name-cell__name">{row.name}</span>{row.state === 'provisional' && <span className="pe-pill">Provisional</span>}</span> },
-    ...columns.map((column): DataColumn<PersonSummary & OrganizationSummary> => ({
+    ...shownColumns.map((column): DataColumn<PersonSummary & OrganizationSummary> => ({
       key: column, label: (kind === 'person' ? PERSON_COLUMNS : COMPANY_COLUMNS)[column] ?? column, sortable: !!SORT_FOR[column] && !(kind === 'organization' && column === 'next_meeting'),
       render: (row) => {
         switch (column) {
           case 'company': return row.company
             ? <><RecordChip kind="company" name={row.company.name} />{row.role && <span className="pe-cell-detail">{row.role}</span>}</>
-            : row.role ? <span className="pe-muted">{row.role}</span> : <EmptyCell />;
-          case 'people': return row.peopleCount ? String(row.peopleCount) : <EmptyCell label="None known" />;
+            : row.role ? <span className="pe-muted">{row.role}</span> : row.emailDomain ? <span className="pe-muted">{row.emailDomain}</span> : <EmptyCell />;
+          case 'people': return row.peopleCount
+            ? <span className="pe-people">{row.people.map((person) => <RecordChip key={person.id} kind="person" name={person.name} />)}{row.peopleCount > row.people.length && <span className="pe-muted">{row.people.length ? `+${row.peopleCount - row.people.length}` : row.peopleCount}</span>}</span>
+            : <EmptyCell label="None known" />;
+          case 'last_contact': return row.lastContact
+            ? <span className="pe-clip"><span className="pe-cell-date">{dayLabel(row.lastContact.at)}</span><span className="pe-cell-detail">{row.lastContact.kind === 'meeting' ? `Met: ${row.lastContact.title ?? 'a meeting'}` : row.lastContact.title ? plainSubject(row.lastContact.title) : 'Email'}</span></span>
+            : <EmptyCell label="None found" />;
+          case 'contact': return contactText(row.contact)
+            ? <>{contactText(row.contact)}{row.contact.since && <span className="pe-cell-detail">{sinceLabel(row.contact.since)}</span>}</>
+            : <EmptyCell label="No emails or meetings found" />;
           case 'last_exchange': return row.lastExchangeAt ? <span className="pe-cell-date">{dayLabel(row.lastExchangeAt)}</span> : <EmptyCell label="None found" />;
           case 'next_action': return row.nextAction
             ? <span className="pe-clip">{row.nextAction.label}{row.nextAction.dueDate && <span className="pe-cell-due" data-overdue={isOverdue(row.nextAction.dueDate) || undefined}>{isOverdue(row.nextAction.dueDate) ? 'Overdue · ' : ''}{dateLabel(row.nextAction.dueDate)}</span>}</span>
@@ -113,10 +172,15 @@ export function Directory({ kind }: { kind: Kind }) {
     <div>
       <div className="pe-directory-toolbar" role="group" aria-label={`${kind === 'person' ? 'People' : 'Company'} directory controls`}>
         <div className="pe-view-picker">
-          <Select hideLabel label="View" value={viewKey} onChange={(value) => { ui.setQuery({ view: value === 'all' ? null : value, f: null, c: null }); setSelected([]); }} options={viewOptions} />
+          <Select hideLabel label="View" value={viewKey} onChange={(value) => { ui.setQuery({ view: value === 'all' ? null : value, f: null, c: null, ...(value.startsWith('view:') ? { sort: null, dir: null } : {}) }); setSelected([]); }} options={viewOptions} />
           {first.data && <span className="pe-view-count" aria-label={`${first.data.total} in this view`}>{first.data.total}</span>}
         </div>
         <SearchField label={kind === 'person' ? 'Search people' : 'Search companies'} hideLabel placeholder="Search" value={text} onChange={setText} />
+        <div className="pe-sort-picker">
+          <span className="pe-muted" aria-hidden="true">Sort</span>
+          <Select hideLabel label="Sort" value={sortValue(sort)} onChange={(value) => { const [key, direction] = value.split(':') as [Sort['key'], Sort['direction']]; sortBy({ key, direction }); }}
+            options={[...sorts.map((item) => ({ value: sortValue(item.sort), label: item.label })), ...(sorts.some((item) => sortValue(item.sort) === sortValue(sort)) ? [] : [{ value: sortValue(sort), label: OTHER_SORTS[sortValue(sort)] ?? 'Custom' }])]} />
+        </div>
         <Button size="sm" variant="quiet" onClick={() => setDialog('filters')}>Filter{Object.keys(filters).length ? ` (${Object.keys(filters).length})` : ''}</Button>
         <Button size="sm" variant="quiet" onClick={() => setDialog('columns')}>Columns</Button>
         {ui.data.canWrite && (activeCount > 0 || !!q.c || !!q.sort) && <Button size="sm" variant="quiet" onClick={() => setDialog('save')}>Save view</Button>}
@@ -164,7 +228,7 @@ export function Directory({ kind }: { kind: Kind }) {
           onSelect={(id) => (selecting ? toggle(id) : kind === 'person' ? ui.openPerson(id) : ui.openCompany(id))}
           rowLabel={(row) => `${row.name}${row.company ? `, ${row.company.name}` : ''}`}
           sort={tableSort}
-          onSortChange={(next) => { ui.setQuery({ sort: SORT_FOR[next.key] ?? 'name', dir: next.direction === 'descending' ? 'desc' : 'asc' }); }}
+          onSortChange={(next) => { const key = SORT_FOR[next.key] ?? 'name'; sortBy(key === sort.key ? { key, direction: next.direction === 'descending' ? 'desc' : 'asc' } : natural(key)); }}
           empty={activeCount ? (
             <EmptyState compact title={`No matching ${noun}`} action={<Button onClick={() => { setText(''); setDebounced(''); ui.setQuery({ q: null, f: null, view: null }); }}>Clear filters</Button>}>
               Checked {first.data.coverage.accounts.length ? first.data.coverage.accounts.map((account) => account.label).join(' and ') : 'your records'} with these filters. {first.data.coverage.partial ? 'Coverage is partial, so some records may not be indexed yet.' : ''}
@@ -176,7 +240,7 @@ export function Directory({ kind }: { kind: Kind }) {
         <div className="pe-footer">
           <span>{rows.length < first.data.total ? `Showing ${rows.length} of ${first.data.total} ${noun}` : `${first.data.total} ${first.data.total === 1 ? (kind === 'person' ? 'person' : 'company') : noun} in this view`}</span>
           {nextCursor && <Button size="sm" busy={more.loading} onClick={() => setPages((current) => [...current, nextCursor])}>Show more</Button>}
-          <span>{line1}</span>
+          <span className="pe-footer__sources">{line1}{ui.data.owner && ui.data.setup.grantedAccounts > 0 && <CheckNow />}</span>
         </div>
       )}
       <FiltersDialog kind={kind} open={dialog === 'filters'} filters={filters} onClose={() => setDialog(null)} onApply={(next) => { ui.setQuery({ f: Object.keys(next).length ? JSON.stringify(next) : null }); setDialog(null); }} />
@@ -282,7 +346,7 @@ function ColumnsDialog({ kind, open, columns, onClose, onApply }: { kind: Kind; 
   const [draft, setDraft] = useState(columns);
   useEffect(() => { if (open) setDraft(columns); }, [open]);
   return (
-    <Dialog open={open} title="Columns" description="The name column always shows. A missing value is shown as unavailable, never guessed." onClose={onClose}
+    <Dialog open={open} title="Columns" description="The name always shows. A column you haven't picked yourself stays out until it has something in it." onClose={onClose}
       footer={<ButtonRow align="end"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => onApply(Object.keys(all).filter((key) => draft.includes(key)))}>Apply</Button></ButtonRow>}>
       <fieldset className="ri-fieldset"><legend>Show columns</legend>
         {Object.entries(all).map(([key, label]) => <Checkbox key={key} label={label} checked={draft.includes(key)} onChange={(on) => setDraft((current) => on ? [...current, key] : current.filter((item) => item !== key))} />)}

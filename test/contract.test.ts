@@ -34,7 +34,7 @@ describe('contract', () => {
   });
 
   it('makes source management, merges, navigation and pipeline structure view-only, and the steps job-only', () => {
-    const viewOnly = ['list_sources', 'configure_source', 'pause_source', 'delete_source_data', 'set_extraction', 'set_ai_timing', 'run_ai_now', 'continue_import', 'preview_import', 'apply_import', 'export_records',
+    const viewOnly = ['list_sources', 'configure_source', 'pause_source', 'delete_source_data', 'set_extraction', 'set_ai_timing', 'run_ai_now', 'continue_import', 'check_now', 'preview_import', 'apply_import', 'export_records',
       'save_navigation', 'save_pipeline', 'save_pipeline_stages', 'merge_people', 'merge_organizations', 'undo_merge', 'resolve_identity', 'apply_company_attribution', 'delete_record', 'save_exclusion',
       'list_exclusions', 'save_collection', 'preview_company_attribution', 'open_view', 'get_record_title'];
     const kit = new Map(application.actions.map((action) => [action.name, action]));

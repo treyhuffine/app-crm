@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { CloseIcon } from "./icons.js";
 import { useAppLayout } from "./layout.js";
 import { cx, focusableWithin } from "./util.js";
@@ -13,7 +13,7 @@ export interface DialogProps {
   footer?: ReactNode;
   /** Wider dialog for comparisons. */
   wide?: boolean;
-  /** Ignore Escape and the close button while work runs. */
+  /** Ignore Escape, the close button and clicks outside while work runs. */
   busy?: boolean;
   closeLabel?: string;
   /** The element to focus first. Defaults to the first field or button in the body, then the close button. */
@@ -25,8 +25,9 @@ const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : us
 
 /**
  * A modal dialog on the native `<dialog>` element. It is labelled by its
- * title, traps Tab inside, closes on Escape, returns focus to the element that
- * opened it, scrolls its body, and fills the frame at narrow widths.
+ * title, traps Tab inside, closes on Escape or a click outside, returns focus to
+ * the element that opened it, scrolls its body, and fills the frame at narrow
+ * widths. A click outside never throws away text someone typed: it says so instead.
  */
 export function Dialog({ open, title, description, onClose, children, footer, wide, busy, closeLabel = "Close dialog", initialFocusRef, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -44,6 +45,30 @@ export function Dialog({ open, title, description, onClose, children, footer, wi
     onCloseRef.current = onClose;
     busyRef.current = busy;
   });
+
+  // A click outside closes. The press must start outside too, so dragging a text selection past the edge doesn't.
+  const pressedOutside = useRef(false);
+  const typed = useRef(new Set<HTMLInputElement | HTMLTextAreaElement>());
+  const [kept, setKept] = useState(false);
+  useEffect(() => { typed.current.clear(); setKept(false); }, [open]);
+  const isOutside = (event: { target: EventTarget; clientX: number; clientY: number }) => {
+    if (event.target !== ref.current) return false;
+    const box = ref.current!.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  };
+  const onPointerDown = (event: PointerEvent<HTMLDialogElement>) => { pressedOutside.current = event.button === 0 && isOutside(event); };
+  const onClick = (event: MouseEvent<HTMLDialogElement>) => {
+    const outside = pressedOutside.current && isOutside(event);
+    pressedOutside.current = false;
+    if (!outside || busy) return;
+    if ([...typed.current].some((field) => field.isConnected && field.value.trim())) setKept(true);
+    else onClose();
+  };
+  const onInput = (event: FormEvent<HTMLDialogElement>) => {
+    const field = event.target as HTMLInputElement | HTMLTextAreaElement;
+    if (field.matches("textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])")) typed.current.add(field);
+    setKept(false);
+  };
 
   // Refs survive StrictMode's repeated effects, so the opener is captured once per opening.
   const wasOpen = useRef(false);
@@ -141,6 +166,9 @@ export function Dialog({ open, title, description, onClose, children, footer, wi
       aria-describedby={description ? descriptionId : undefined}
       aria-modal="true"
       onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onClick={onClick}
+      onInput={onInput}
     >
       <div className="ri-dialog__head">
         <div>
@@ -152,6 +180,7 @@ export function Dialog({ open, title, description, onClose, children, footer, wi
         </button>
       </div>
       <div ref={bodyRef} className="ri-dialog__body">{children}</div>
+      {kept && <p className="ri-dialog__kept" role="status">What you typed isn&rsquo;t saved. Use the close button at the top to leave without it.</p>}
       {footer && <div className="ri-dialog__foot">{footer}</div>}
     </dialog>
   );

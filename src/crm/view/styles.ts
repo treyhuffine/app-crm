@@ -96,6 +96,19 @@ export const crmCss = `
 .pe-cell-due { margin-left: 0.375rem; color: var(--ri-muted); }
 .pe-cell-due[data-overdue="true"] { color: var(--ri-warn); }
 
+.pe-people { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; }
+
+/* History still coming in, and looking for changes now. */
+.pe-importing { display: flex; align-items: center; gap: 0.625rem; margin-bottom: 1rem; padding: 0.5rem 0.625rem 0.5rem 0.875rem; border-radius: 0.375rem; background: var(--ri-soft); }
+.pe-importing p { flex: 1 1 auto; min-width: 0; color: var(--ri-muted); line-height: 1.5; }
+.pe-importing strong { font-weight: 600; color: var(--ri-text); }
+.pe-importing .ri-button { flex: none; }
+.pe-importing__dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--ri-text); animation: pe-pulse 1.6s ease-in-out infinite; }
+@keyframes pe-pulse { 50% { opacity: 0.25; } }
+.pe-check-now { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+.pe-updates { display: grid; gap: 0.75rem; }
+.pe-updates__facts { display: grid; gap: 0.25rem; max-width: 44rem; line-height: 1.6; }
+
 /* Directory */
 .pe-directory.ri-split[data-mode="split"][data-detail="true"] { grid-template-columns: minmax(0, 1.35fr) minmax(23rem, 1fr); gap: 0; }
 .pe-directory.ri-split[data-mode="split"][data-detail="true"] > .ri-split__pane { padding-right: 1.5rem; }
@@ -106,6 +119,10 @@ export const crmCss = `
 .pe-view-picker .ri-select { width: auto; field-sizing: content; min-height: 1.875rem; padding-top: 0.1875rem; padding-bottom: 0.1875rem; padding-left: 0.5rem; margin-left: -0.5rem; border-color: transparent; background-color: transparent; font-weight: 600; font-size: 0.8125rem; max-width: 16rem; }
 .pe-view-picker .ri-select:hover { background-color: var(--ri-soft); }
 .pe-view-count { color: var(--ri-muted); font-variant-numeric: tabular-nums; }
+.pe-sort-picker { display: inline-flex; margin-left: 0.5rem; align-items: center; gap: 0.125rem; font-size: 0.8125rem; }
+.pe-sort-picker .ri-field { margin: 0; }
+.pe-sort-picker .ri-select { width: auto; field-sizing: content; min-height: 1.875rem; padding-top: 0.1875rem; padding-bottom: 0.1875rem; padding-left: 0.375rem; border-color: transparent; background-color: transparent; font-weight: 500; font-size: 0.8125rem; max-width: 14rem; }
+.pe-sort-picker .ri-select:hover { background-color: var(--ri-soft); }
 .pe-directory-toolbar .ri-search { flex: 0 1 13rem; min-width: 9rem; }
 /* Quiet actions read as secondary: muted until hovered. */
 .pe-shell .ri-button--quiet { color: var(--ri-muted); font-weight: 500; }
@@ -115,6 +132,7 @@ export const crmCss = `
 .pe-directory-toolbar .ri-search__box input { padding: 0.25rem 0; font-size: 0.8125rem; }
 .pe-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-bottom: 0.625rem; font-size: 0.75rem; color: var(--ri-muted); }
 .pe-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.625rem; padding: 0.375rem 0.625rem; border-radius: 0.375rem; background: var(--ri-soft); }
+.pe-footer__sources { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .pe-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; margin-top: 0.625rem; font-size: 0.6875rem; color: var(--ri-muted); }
 
 /* Records: a header, then a fields column beside the sections when there is room. */

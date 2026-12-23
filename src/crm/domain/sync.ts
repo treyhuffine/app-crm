@@ -9,6 +9,7 @@ import { iso, type Ctx } from './context.js';
 import { AI_RUN_NOW_KEY, aiWindow, aiWorkWaiting, type AiWindow } from './ai.js';
 import { extractionSetting } from './coverage.js';
 import { applyRulesToInteraction, linkRuleBatch } from './attribution.js';
+import { countStartedMeetings } from './contact.js';
 import { generateOneBriefing, hasRunnableBriefing, scheduleUpcomingBriefings } from './briefings.js';
 import { generateOneProfile, hasRunnableProfile, scheduleKeyProfiles } from './profiles.js';
 import { isBlocked, senderDecision } from './exclusions.js';
@@ -110,6 +111,7 @@ export interface StepSummary { ran: { kind: string; source: string } | null; mor
  */
 export async function backgroundStep(ctx: Ctx, invocation: AppInvocation, options: { scope: AccessScope; sources: ReadonlySet<string>; accounts: Access['accounts']; automaticOnly: boolean; kinds?: JobKind[]; only?: string }): Promise<StepSummary> {
   ctx.jobs.recover();
+  countStartedMeetings(ctx, refreshPerson);
   ensureJobs(ctx, options.accounts, { automaticOnly: options.automaticOnly });
   // Outside the AI window only what can't wait for the night runs: briefings due before it ends
   // and profiles the person asked for. Extraction waits. "Run now" holds until the queue is empty.
@@ -141,6 +143,42 @@ export async function backgroundStep(ctx: Ctx, invocation: AppInvocation, option
     ctx.jobs.fail(job.id, error, { retryable: code !== 'revoked' && code !== 'forbidden', now: ctx.now() });
     return { ran: { kind: job.kind, source: job.sourceKey }, more: false, summary: code === 'revoked' ? 'Reconnect needed' : 'The step failed and will retry later' };
   }
+}
+
+/** How long the person waits on "Check now". What's left runs with the next update, within five minutes. */
+export const CHECK_NOW_MS = 25_000;
+export interface CheckNow { checked: number; accounts: number; busy: boolean; failed: number }
+/**
+ * Look for new mail and calendar changes in every account now, rather than at the next update.
+ * An account with more to read alternates new items with history, so it gets a second step once
+ * every account has had one.
+ */
+export async function checkNow(ctx: Ctx, invocation: AppInvocation, options: { scope: AccessScope; accounts: Access['accounts'] }): Promise<CheckNow> {
+  const targets = options.accounts.flatMap((grant) => {
+    const kind = kindFor(grant.binding);
+    return kind && !ensureAccountSetup(ctx, grant.account, kind).paused ? [{ kind, source: accountSource(grant.account) }] : [];
+  });
+  const result: CheckNow = { checked: 0, accounts: targets.length, busy: false, failed: 0 };
+  // The five-minute update is running: it's already looking. One that a restart cut off doesn't count.
+  if (ctx.jobs.list().some((job) => job.state === 'running' && ctx.now().getTime() - Date.parse(job.updatedAt) < 60_000)) return { ...result, busy: true };
+  const until = Date.now() + CHECK_NOW_MS;
+  const step = async (target: (typeof targets)[number]) => {
+    const stopped = ctx.jobs.find(target.kind, target.source);
+    if (stopped?.state === 'failed') ctx.jobs.retry(stopped.id);
+    const outcome = await backgroundStep(ctx, invocation, { ...options, sources: new Set([target.source]), automaticOnly: false, kinds: [target.kind], only: target.source });
+    const failed = !!outcome.ran && !['ready', 'importing'].includes(ctx.accounts.get(target.source.slice(8), target.kind)?.status ?? '');
+    return { ran: !!outcome.ran, more: outcome.more, failed };
+  };
+  const again: typeof targets = [];
+  for (const target of targets) {
+    if (Date.now() > until) break;
+    const outcome = await step(target);
+    if (outcome.failed) result.failed++;
+    else if (outcome.ran) result.checked++;
+    if (outcome.more) again.push(target);
+  }
+  for (const target of again) if (Date.now() < until) await step(target);
+  return result;
 }
 
 async function runJob(ctx: Ctx, invocation: AppInvocation, job: JobRecord, accounts: Access['accounts'], scope: AccessScope, ai: AiWindow): Promise<{ more: boolean; summary: string }> {

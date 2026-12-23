@@ -4,7 +4,7 @@ import { isPersonalMailDomain } from '../../lib/sources.js';
 import { z } from 'zod/v3';
 import { iso, newId, type Ctx, type Param } from './context.js';
 import { Labels } from './coverage.js';
-import { memberLists, nextActionFor, organizationName, sourceLabels, type OrganizationCore } from './projection.js';
+import { memberLists, nextActionFor, organizationName, personRef, sourceLabels, type OrganizationCore } from './projection.js';
 import { dateBounds } from './people.js';
 import { assertWritable, opportunityFilter, sourceFilter, touch, writableCollection } from './scope.js';
 import { ftsQuery, pruneSearchRows, removeSearchForRecord, setSearchRow } from './search.js';
@@ -223,8 +223,10 @@ export function organizationQuery(ctx: Ctx, scope: AccessScope, filters: Organiz
   let key: string;
   const keyParams: Param[] = [];
   const ctes: string[] = [], cteParams: Param[] = [], joins: string[] = [];
+  // Companies with nothing to sort by come last, whichever way the list runs.
+  const none = sort.direction === 'desc' ? "''" : "'9999'";
   switch (sort.key) {
-    case 'last_exchange': key = `COALESCE(${activityExpr}, '')`; keyParams.push(...activityParams); break;
+    case 'last_exchange': key = `COALESCE(${activityExpr}, ${none})`; keyParams.push(...activityParams); break;
     case 'added': key = 'o.created_at'; break;
     case 'next_action': {
       const c = scoped(scope, 'c.source_key'), t = scoped(scope, 't.collection'), op = opportunityFilter(scope, 'opp');
@@ -234,7 +236,7 @@ export function organizationQuery(ctx: Ctx, scope: AccessScope, filters: Organiz
         UNION ALL SELECT opp.organization_id, opp.next_action_date FROM opportunities opp WHERE opp.organization_id IS NOT NULL AND opp.archived_at IS NULL AND opp.next_action_date IS NOT NULL AND ${op.sql}) GROUP BY oid)`);
       cteParams.push(...c.params, ...t.params, ...op.params);
       joins.push('LEFT JOIN due ON due.oid = o.id');
-      key = "COALESCE(due.d, '9999')";
+      key = `COALESCE(due.d, ${none})`;
       break;
     }
     default:
@@ -280,6 +282,15 @@ export function knownPeopleCount(ctx: Ctx, scope: AccessScope, organizationId: s
      WHERE a.organization_id = ? AND a.confidence != 'suggested' AND (a.decision IS NULL OR a.decision != 'rejected') AND a.status != 'former' AND (a.valid_to IS NULL OR a.valid_to >= ?) AND p.merged_into IS NULL AND ${s.sql}`,
     organizationId, today, ...s.params)?.count ?? 0);
 }
+/** The people you're most in touch with at an organization, best known first. */
+export function knownPeople(ctx: Ctx, scope: AccessScope, organizationId: string, today: string, limit = 3): { id: string; name: string }[] {
+  const s = scoped(scope, 'a.source_key');
+  return ctx.db.all<{ id: string }>(
+    `SELECT DISTINCT p.id, p.contact_score, p.sort_name FROM affiliations a JOIN persons p ON p.id = a.person_id
+     WHERE a.organization_id = ? AND a.confidence != 'suggested' AND (a.decision IS NULL OR a.decision != 'rejected') AND a.status != 'former' AND (a.valid_to IS NULL OR a.valid_to >= ?) AND p.merged_into IS NULL AND p.archived_at IS NULL AND ${s.sql}
+     ORDER BY ${scope.kind === 'owner' ? 'p.contact_score DESC, ' : ''}p.sort_name LIMIT ?`,
+    organizationId, today, ...s.params, limit).flatMap((row) => personRef(ctx, scope, row.id) ?? []);
+}
 export function organizationDomain(ctx: Ctx, scope: AccessScope, organizationId: string): string | null {
   const s = scoped(scope, 'source_key');
   return ctx.db.get<{ domain: string }>(`SELECT domain FROM organization_domains WHERE organization_id = ? AND ${s.sql} ORDER BY confirmation = 'confirmed' DESC, updated_at DESC LIMIT 1`, organizationId, ...s.params)?.domain ?? null;
@@ -301,6 +312,7 @@ export function summarizeOrganizations(ctx: Ctx, scope: AccessScope, ids: string
       archived: !!organization.archived_at,
       domain: organizationDomain(ctx, scope, id),
       peopleCount: knownPeopleCount(ctx, scope, id, today),
+      people: knownPeople(ctx, scope, id, today),
       lastExchangeAt: organizationActivity(ctx, scope, organization),
       nextAction: nextActionFor(ctx, scope, { kind: 'organization', id }, today),
       lists: memberLists(ctx, scope, id),

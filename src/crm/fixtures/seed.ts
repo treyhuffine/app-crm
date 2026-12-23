@@ -45,11 +45,11 @@ export function seedFixtures(ctx: Ctx) {
     for (const [account, label] of [[FIXTURE_ACCOUNTS.personal, 'Personal Gmail'], [FIXTURE_ACCOUNTS.work, 'Work Gmail']] as const) {
       ctx.accounts.setup({ account, kind: 'mail', historyDays: 90, label });
       const checkpoint = newMailCheckpoint(90, now);
-      ctx.accounts.commit(account, 'mail', { ...checkpoint, emailAddress: account === FIXTURE_ACCOUNTS.personal ? OWNER_PERSONAL : OWNER_WORK, backfill: { ...checkpoint.backfill, complete: true, completedAt: at(-1, 15, 12), pages: 4 }, history: { historyId: '900', pageToken: null, checkedAt: at(0, 15, 12) }, lane: 'history', lastSuccessAt: at(0, 15, 12) }, 'ready', label);
+      ctx.accounts.commit(account, 'mail', { ...checkpoint, emailAddress: account === FIXTURE_ACCOUNTS.personal ? OWNER_PERSONAL : OWNER_WORK, backfill: { ...checkpoint.backfill, complete: true, completedAt: at(-1, 15, 12), pages: 4 }, history: { historyId: '900', pageToken: null, checkedAt: at(0, 15, 12) }, lane: 'history', lastSuccessAt: at(0, 15, 12), older: { ...checkpoint.older, before: checkpoint.windowStart, complete: true, completedAt: at(-1, 15, 12), oldestAt: at(-900) } }, 'ready', label);
     }
     ctx.accounts.setup({ account: FIXTURE_ACCOUNTS.personal, kind: 'calendar', historyDays: 365, calendars: ['primary'] });
     const calendarCheckpoint = newCalendarCheckpoint('primary', 90, 120, now);
-    ctx.accounts.commit(FIXTURE_ACCOUNTS.personal, 'calendar', { primary: { ...calendarCheckpoint, phase: 'incremental', syncToken: 'fixture', completedAt: at(-1), lastSuccessAt: at(0, 15, 12) } }, 'ready');
+    ctx.accounts.commit(FIXTURE_ACCOUNTS.personal, 'calendar', { primary: { ...calendarCheckpoint, phase: 'incremental', syncToken: 'fixture', completedAt: at(-1), lastSuccessAt: at(0, 15, 12), older: { ...calendarCheckpoint.older, before: calendarCheckpoint.window.from, complete: true, completedAt: at(-1), oldestAt: at(-1400) } } }, 'ready');
     ctx.settings.set('extraction', { enabled: false, status: 'paused', reason: null, updatedAt: at(-2) });
 
     const ownerSet = new Set([OWNER_PERSONAL, OWNER_WORK]);

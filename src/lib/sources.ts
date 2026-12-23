@@ -74,6 +74,26 @@ function decodeBytes(bytes: Uint8Array, charset = "utf-8"): string {
     return new TextDecoder("utf-8").decode(bytes);
   }
 }
+const QUOTE = `'"\`\u2018\u2019\u201c\u201d`;
+const QUOTED = new RegExp(`^[${QUOTE}](.+)[${QUOTE}]$`, "su");
+/** The inside of two quoted pieces rather than one, as in `"Bob" Smith "Jr"`. */
+const SEPARATE = new RegExp(`[${QUOTE}]\\s(?:.*\\s)?[${QUOTE}]`, "su");
+/** A quote that opens a word, and one that closes it: `"Bob"` in `Robert "Bob" Smith`, not the apostrophe in O'Brien. */
+const OPENS = new RegExp(`(?:^|\\s)[${QUOTE}]`, "u"), CLOSES = new RegExp(`[${QUOTE}](?:\\s|$)`, "u");
+/**
+ * A display name without the quotation marks a mail program wrapped it in. Outlook writes
+ * 'Maya Chen' with single quotes, sometimes twice over. A quoted nickname and an apostrophe
+ * that belongs to the name stay, including 't Hooft, which starts with one.
+ */
+export function unquoteName(value: string): string {
+  let name = value.trim(), unwrapped = false;
+  for (let inner = QUOTED.exec(name); inner && !SEPARATE.test(inner[1]!); inner = QUOTED.exec(name)) { name = inner[1]!.trim(); unwrapped = true; }
+  // Half of a pair left at one end.
+  const first = name[0] ?? "", rest = name.slice(1), last = name.at(-1) ?? "";
+  if (QUOTE.includes(first) && !CLOSES.test(rest) && !/^['\u2018\u2019]\p{Ll}\s/u.test(name)) name = rest.trim();
+  else if (QUOTE.includes(last) && !OPENS.test(name.slice(0, -1)) && (unwrapped || !/['\u2019]/.test(last))) name = name.slice(0, -1).trim();
+  return [...name].some((char) => char.trim() && !QUOTE.includes(char)) ? name : "";
+}
 /** Parse an RFC 5322 address list, including quoted names, comments and groups. */
 export function parseAddressList(value: string | null | undefined): MailAddress[] {
   if (!value) return [];
@@ -100,8 +120,8 @@ export function parseAddressList(value: string | null | undefined): MailAddress[
     const angled = /^(.*)<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/.exec(item);
     const address = (angled ? angled[2] : item).trim().replace(/^mailto:/i, "");
     if (!/^[^\s@]+@[^\s@]+$/.test(address) || address.length > 320) continue;
-    const name = angled ? angled[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\(.)/g, "$1").trim() || null : null;
-    result.push({ name: name && name !== address ? name.slice(0, 300) : null, address, normalized: normalizeEmail(address) });
+    const name = angled ? unquoteName(angled[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\(.)/g, "$1")) || null : null;
+    result.push({ name: name && name.toLowerCase() !== address.toLowerCase() ? name.slice(0, 300) : null, address, normalized: normalizeEmail(address) });
     if (result.length >= 500) break;
   }
   return result;

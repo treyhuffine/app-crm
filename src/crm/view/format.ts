@@ -26,6 +26,20 @@ export function dateLabel(local: string | null | undefined): string {
 export function longDate(local: string): string {
   return formatDate(local.slice(0, 10), 'medium');
 }
+/** "Mar 2014", in the person's zone. */
+export const monthYear = (instant: string) => new Date(instant).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: zone });
+/** What a conversation was about, without the "Re:" and "Fwd:" in front. */
+export const plainSubject = (subject: string) => subject.replace(/^(?:\s*(?:re|fwd?|aw|sv)\s*(?:\[\d+\])?:)+\s*/i, '').trim() || subject;
+const count = (value: number, one: string) => `${value.toLocaleString('en-US')} ${one}${value === 1 ? '' : 's'}`;
+/** "42 emails, 6 meetings", or nothing yet. */
+export function contactText(contact: { emails: number; meetings: number }): string | null {
+  return [contact.emails ? count(contact.emails, 'email') : null, contact.meetings ? count(contact.meetings, 'meeting') : null].filter(Boolean).join(', ') || null;
+}
+/** "since 2016", or "since Mar" for this year. */
+export function sinceLabel(instant: string): string {
+  const year = localDate(instant, zone).slice(0, 4);
+  return year === today().slice(0, 4) ? `since ${new Date(instant).toLocaleDateString('en-US', { month: 'short', timeZone: zone })}` : `since ${year}`;
+}
 export function isOverdue(local: string | null | undefined) {
   return !!local && local < today();
 }

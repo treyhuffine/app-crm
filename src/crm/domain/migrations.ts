@@ -518,6 +518,18 @@ const V5 = `UPDATE job_state SET job = 'update_crm' WHERE job = 'update_people' 
 -- statement-breakpoint
 UPDATE job_runs SET job = 'update_crm' WHERE job = 'update_people';`;
 
+/**
+ * How often each person and the owner are in touch, since when and until when, kept with the
+ * other values `refreshPerson` derives. The People list sorts and shows them. `ensureDerived`
+ * fills them for records written before this.
+ */
+const CONTACT_COLUMNS = ['emails INTEGER NOT NULL DEFAULT 0', 'meetings INTEGER NOT NULL DEFAULT 0', 'contact_score INTEGER NOT NULL DEFAULT 0', 'first_contact_at TEXT', 'last_contact_at TEXT'];
+const V6 = [
+  ...['persons', 'person_sources'].flatMap((table) => CONTACT_COLUMNS.map((column) => `ALTER TABLE ${table} ADD COLUMN ${column};`)),
+  'CREATE INDEX persons_contact ON persons (merged_into, archived_at, last_contact_at, id);',
+  'CREATE INDEX persons_most_contact ON persons (merged_into, archived_at, contact_score, id);',
+].join('\n-- statement-breakpoint\n');
+
 /** In order. The kit applies these after its own migrations, at startup. */
 export const CRM_MIGRATIONS = [
   { id: "app-0001", sql: V1 },
@@ -525,4 +537,5 @@ export const CRM_MIGRATIONS = [
   { id: "app-0003", sql: V3 },
   { id: "app-0004", sql: V4 },
   { id: "app-0005", sql: V5 },
+  { id: "app-0006", sql: V6 },
 ];

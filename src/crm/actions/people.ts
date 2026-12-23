@@ -31,7 +31,7 @@ const organizationDetailOutput = organizationDetailSchema.extend({ merges: z.arr
 export const peopleActions = [
   action({
     name: 'list_people',
-    description: 'List people in the directory with structured filters, a sort and a page cursor. Filters combine with AND, several values in one field mean OR. Results, counts and sort keys use only records this caller may see. A saved view or list can be named instead of filters.',
+    description: 'List people in the directory with structured filters, a sort and a page cursor. Filters combine with AND, several values in one field mean OR. Without a sort, the people you were last in touch with come first. Results, counts and sort keys use only records this caller may see. A saved view or list can be named instead of filters.',
     input: z.object({
       ...listInput,
       filters: peopleFiltersSchema.optional(),
@@ -41,7 +41,7 @@ export const peopleActions = [
     }).strict(),
     output: listOutput(personSummarySchema, { total: z.number().int().min(0), unavailableFilters: z.array(z.string().max(200)).max(20), columns: z.array(columnSchema).max(10) }),
     audience: ['user', 'agent'], effect: 'read', retry: 'read_safe', errors: READ_ERRORS,
-    examples: [{ input: { limit: 50, filters: { listIds: [ID.list], lastExchange: { olderThanDays: 30, includeNone: true } }, sort: { key: 'last_exchange', direction: 'asc' } }, output: { items: [PERSON], nextCursor: null, coverage: COVERAGE, revision: 'o12', total: 1, unavailableFilters: [], columns: ['company', 'last_exchange', 'next_action'] } }],
+    examples: [{ input: { limit: 50, filters: { listIds: [ID.list], lastExchange: { olderThanDays: 30, includeNone: true } }, sort: { key: 'last_exchange', direction: 'asc' } }, output: { items: [PERSON], nextCursor: null, coverage: COVERAGE, revision: 'o12', total: 1, unavailableFilters: [], columns: ['company', 'last_contact', 'contact', 'next_meeting', 'next_action'] } }],
     handler(input, invocation) {
       const c = ctx(), scope = readScope(invocation);
       let filters = input.filters ?? {}, sort = input.sort ?? DEFAULT_SORT.person, columns = DEFAULT_COLUMNS.person;
@@ -142,7 +142,7 @@ export const peopleActions = [
     input: z.object({ ...listInput, filters: organizationFiltersSchema.optional(), sort: sortSchema.optional(), viewId: idSchema.optional() }).strict(),
     output: listOutput(organizationSummarySchema, { total: z.number().int().min(0), unavailableFilters: z.array(z.string().max(200)).max(20), columns: z.array(columnSchema).max(10) }),
     audience: ['user', 'agent'], effect: 'read', retry: 'read_safe', errors: READ_ERRORS,
-    examples: [{ input: { limit: 50 }, output: { items: [ORGANIZATION], nextCursor: null, coverage: COVERAGE, revision: 'o12', total: 1, unavailableFilters: [], columns: ['people', 'last_exchange', 'next_action'] } }],
+    examples: [{ input: { limit: 50 }, output: { items: [ORGANIZATION], nextCursor: null, coverage: COVERAGE, revision: 'o12', total: 1, unavailableFilters: [], columns: ['people', 'last_exchange', 'next_action', 'domain'] } }],
     handler(input, invocation) {
       const c = ctx(), scope = readScope(invocation);
       let filters = input.filters ?? {}, sort = input.sort ?? DEFAULT_SORT.organization, columns = DEFAULT_COLUMNS.organization;

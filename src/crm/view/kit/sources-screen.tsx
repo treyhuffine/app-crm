@@ -80,7 +80,7 @@ const STATUS: Record<SourceStatus, { tone: Tone; label: string }> = {
   ready: { tone: "success", label: "Up to date" },
   importing: { tone: "info", label: "Importing" },
   paused: { tone: "neutral", label: "Paused" },
-  reconnect: { tone: "warning", label: "Not allowed by Ri" },
+  reconnect: { tone: "warning", label: "Can't be read" },
   error: { tone: "danger", label: "Update failed" },
   not_started: { tone: "neutral", label: "Not started" },
 };

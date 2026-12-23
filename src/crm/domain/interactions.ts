@@ -4,7 +4,7 @@ import { HEADERS_ONLY, emailDomain, isPersonalMailDomain, occurrenceKey, without
 import { z } from 'zod/v3';
 import { iso, newId, type Ctx, type Param } from './context.js';
 import { Labels } from './coverage.js';
-import { ensureKey, findKey, observe, type IdentityKey } from './identity.js';
+import { ensureKey, findKey, observe, observedName, type IdentityKey } from './identity.js';
 import { createPersonForKey, getPersonRow, refreshPerson } from './people.js';
 import { refreshOrganization } from './organizations.js';
 import { observeAffiliation } from './affiliations.js';
@@ -251,7 +251,7 @@ export function ingestEvent(ctx: Ctx, sourceKey: string, calendarId: string, eve
     );
     const evidenceId = createEvidence(ctx, {
       sourceKey, interactionId: id, kind: 'event', text: event.description ? event.description.slice(0, 4000) : null, title: event.summary ?? 'Calendar event', sourceDate: start,
-      participants: attendees.slice(0, 30).map((attendee) => attendee.displayName ? `${attendee.displayName} <${attendee.email}>` : attendee.email!), link: event.htmlLink ?? null, revision: event.updated ?? null,
+      participants: attendees.slice(0, 30).map((attendee) => { const name = observedName(attendee.displayName, attendee.email!); return name ? `${name} <${attendee.email}>` : attendee.email!; }), link: event.htmlLink ?? null, revision: event.updated ?? null,
     });
     ctx.db.run('UPDATE interactions SET evidence_id = ? WHERE id = ?', evidenceId, id);
   }

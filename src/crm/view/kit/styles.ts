@@ -438,6 +438,7 @@ const dialog = `
 .ri-dialog__description { margin-top: 0.25rem; color: var(--ri-muted); font-size: 0.8125rem; }
 .ri-dialog__body { display: grid; gap: 1.125rem; align-content: start; padding: 1.25rem 1.5rem; overflow-y: auto; min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; }
 .ri-dialog__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; padding: 1rem 1.5rem; border-top: 1px solid var(--ri-border); background: var(--ri-surface); }
+.ri-dialog__kept { padding: 0.625rem 1.5rem; border-top: 1px solid var(--ri-border); background: var(--ri-soft); font-size: 0.8125rem; }
 .ri-dialog--full { width: 100%; height: 100%; max-height: 100%; border-radius: 0; border: 0; }
 @media (max-width: 699.98px) {
   .ri-dialog { width: 100%; height: 100%; max-height: 100%; border-radius: 0; border: 0; }

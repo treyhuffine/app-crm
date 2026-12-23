@@ -41,11 +41,12 @@ export const COVERAGE: Coverage = {
 export const TASK: TaskLink = { id: ID.task, revision: 2, subjectKind: 'commitment', subjectId: ID.commitment, operationId: ID.operation, title: 'Send Jordan the revised proposal', dueAt: '2026-10-16', taskId: 'task-fictional-1', status: 'linked', taskStatus: 'open', lastError: null, lastCheckedAt: T.now };
 export const PERSON: PersonSummary = {
   id: ID.maya, name: 'Maya Chen', revision: 3, pinned: true, archived: false, company: { id: ID.northstar, name: 'Northstar' }, role: 'Design lead', affiliationStatus: 'observed',
-  lastExchangeAt: T.mail, nextAction: { label: 'Introduce Maya to a research lead', dueDate: null, kind: 'commitment', overdue: false }, nextMeeting: { id: ID.meeting, at: T.meeting, title: 'Portfolio discussion' },
+  emailDomain: 'northstar.example', lastExchangeAt: T.mail, lastContact: { at: T.mail, kind: 'email', title: 'Re: Portfolio discussion and introduction' }, contact: { emails: 2, meetings: 0, since: T.mail },
+  nextAction: { label: 'Introduce Maya to a research lead', dueDate: null, kind: 'commitment', overdue: false }, nextMeeting: { id: ID.meeting, at: T.meeting, title: 'Portfolio discussion' },
   primaryEmail: 'maya@northstar.example', lists: [{ id: ID.list, name: 'Collaborators' }], sourceLabels: ['Personal Gmail', 'Your records'], addedAt: '2026-09-02T10:00:00.000Z',
 };
 export const ORGANIZATION: OrganizationSummary = {
-  id: ID.fieldwork, name: 'Fieldwork', revision: 2, state: 'confirmed', archived: false, domain: 'fieldwork.example', peopleCount: 2, lastExchangeAt: '2026-10-11T17:00:00.000Z',
+  id: ID.fieldwork, name: 'Fieldwork', revision: 2, state: 'confirmed', archived: false, domain: 'fieldwork.example', peopleCount: 2, people: [{ id: ID.jordan, name: 'Jordan Bell' }], lastExchangeAt: '2026-10-11T17:00:00.000Z',
   nextAction: { label: 'Send revised proposal', dueDate: '2026-10-16', kind: 'task', overdue: false }, lists: [], sourceLabels: ['Work Gmail', 'Your records'], addedAt: '2026-09-10T10:00:00.000Z',
 };
 export const AFFILIATION: Affiliation = {
